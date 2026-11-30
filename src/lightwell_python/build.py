@@ -324,8 +324,11 @@ def _extract_shared_libraries(
     A basename shipped with different content by two wheels (e.g. the extension
     module of two versions of one package) cannot be represented in a flat
     namespace. It is removed and recorded in ``ambiguous`` rather than aborting:
-    a wheel that actually links against it then fails in auditwheel because the
-    library cannot be resolved, so repair never silently uses the wrong one.
+    a wheel that actually links against it then fails in auditwheel unless the
+    same soname also resolves from the builder image's system library paths
+    (auditwheel searches the wheel, RPATH, ``LD_LIBRARY_PATH``, then ld.so
+    dirs). In that narrow case auditwheel vendors the system copy instead of
+    failing; repair never picks either of the conflicting wheel copies.
 
     Args:
         wheel: Wheel to read shared libraries from.
