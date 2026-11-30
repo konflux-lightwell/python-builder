@@ -405,6 +405,29 @@ def sync_sdists(source: Path, destination: Path, package: Package, computed: str
             shutil.copyfile(path, target)
 
 
+def _warn_duplicate_distributions(wheels: list[Path]) -> None:
+    """Log a warning for each distribution that has more than one wheel version.
+
+    Fromager resolves requirement rules independently, so a tree can contain two
+    versions of one package. This is not an error, but no single consistent
+    resolution would select both, so make it visible in the build log.
+
+    Args:
+        wheels: Publishable wheels about to be staged.
+    """
+    versions: dict[str, set[Version]] = {}
+    for wheel in wheels:
+        name, version, _, _ = parse_wheel_filename(wheel.name)
+        versions.setdefault(name, set()).add(version)
+    for distribution, found in sorted(versions.items()):
+        if len(found) > 1:
+            LOG.warning(
+                "Multiple versions of %s in the wheel set: %s",
+                distribution,
+                ", ".join(str(v) for v in sorted(found)),
+            )
+
+
 def collect_artifacts(output: Path, destination: Path) -> None:
     """Collect publishable wheels, built sdists, and build summaries.
 
@@ -418,6 +441,7 @@ def collect_artifacts(output: Path, destination: Path) -> None:
     """
     destination.mkdir(parents=True, exist_ok=False)
     files = [p for p in sorted((output / "wheels-repo/downloads").glob("*.whl")) if publishable(p)]
+    _warn_duplicate_distributions(files)
     files += sorted((output / "sdists-repo/builds").rglob("*.tar.gz"))
     files += sorted(output.glob("build-sequence-summary-*.json"))
     for path in files:

@@ -568,6 +568,37 @@ def test_collect_rejects_stale_destination(tmp_path):
         collect_artifacts(tmp_path, tmp_path)
 
 
+def _plain_wheel(directory, name, version):
+    wheel = directory / f"{name}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(f"{name}-{version}.dist-info/RECORD", "")
+    return wheel
+
+
+def test_collect_warns_on_multiple_versions_of_one_distribution(tmp_path, caplog):
+    downloads = tmp_path / "output/wheels-repo/downloads"
+    downloads.mkdir(parents=True)
+    _plain_wheel(downloads, "multidict", "6.9.1")
+    _plain_wheel(downloads, "multidict", "7.2.1")
+    _plain_wheel(downloads, "other", "1.0")
+    with caplog.at_level("WARNING"):
+        collect_artifacts(tmp_path / "output", tmp_path / "staged")
+    assert "Multiple versions of multidict" in caplog.text
+    assert "6.9.1, 7.2.1" in caplog.text
+    assert "other" not in caplog.text
+    assert len(list((tmp_path / "staged").glob("*.whl"))) == 3
+
+
+def test_collect_does_not_warn_for_single_versions(tmp_path, caplog):
+    downloads = tmp_path / "output/wheels-repo/downloads"
+    downloads.mkdir(parents=True)
+    _plain_wheel(downloads, "multidict", "6.9.1")
+    _plain_wheel(downloads, "other", "1.0")
+    with caplog.at_level("WARNING"):
+        collect_artifacts(tmp_path / "output", tmp_path / "staged")
+    assert "Multiple versions" not in caplog.text
+
+
 def test_missing_build_summary_fails(tmp_path):
     with pytest.raises(TaskError, match="summary"):
         run_fromager(
