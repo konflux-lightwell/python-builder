@@ -55,6 +55,15 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
 
 ## Deliberate corrections
 
+- Every Fromager invocation now passes `--network-isolation` explicitly: wheel
+  builds (bootstrap, build-sequence, and checkout step paths), the legacy
+  `build-wheels` wrapper, and sdist normalization (`step prepare-source` /
+  `step build-sdist`). Fromager's default silently disables isolation when its
+  startup probe fails; the explicit flag makes that a hard build error. The
+  wheels task exposes this as a `HERMETIC` parameter that only accepts `true`.
+  Sdist normalization's default strategy repacks the exploded source without
+  subprocesses, so only PEP 517-configured backends observe the change.
+
 - Build-config validation accepts optional package rename `aliases`, matching
   calunga-python: a list of unique, nonempty strings, including an empty list.
   Aliases are metadata and do not change the builder's primary package identity.

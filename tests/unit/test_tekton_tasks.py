@@ -136,6 +136,8 @@ def test_task_arguments_dispatch_to_the_python_entrypoint(task, build_type, tmp_
     if cli_name != "source-to-sdist":
         assert call["registry"].auth_file is None
         assert "workspaces" not in task["spec"]
+    if cli_name in {"build-wheels", "build-sdist"}:
+        assert call["hermetic"] is True
 
 
 def test_trusted_artifact_paths_and_ownership(task):
@@ -173,3 +175,21 @@ def test_trusted_artifact_paths_and_ownership(task):
         assert published == {"MANIFEST_ARTIFACT": args.manifest_output}
     else:
         assert published == {}
+
+
+HERMETIC_TASKS = {
+    "python-fromager-build-wheels": "lightwell-build-wheels",
+    "python-fromager-build-sdist": "lightwell-build-sdist",
+}
+
+
+def test_build_tasks_declare_hermetic_parameter(task):
+    """Build tasks expose HERMETIC=true and forward it to their entrypoint."""
+    task_name = task["metadata"]["name"]
+    if task_name not in HERMETIC_TASKS:
+        return
+    spec = task["spec"]
+    hermetic = next(p for p in spec["params"] if p["name"] == "HERMETIC")
+    assert hermetic["default"] == "true"
+    step = next(s for s in spec["steps"] if s.get("command") == [HERMETIC_TASKS[task_name]])
+    assert "--hermetic=$(params.HERMETIC)" in step["args"]

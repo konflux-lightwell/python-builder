@@ -130,6 +130,7 @@ def run_fromager(
     overrides: Path = Path("/usr/local/share/fromager/overrides"),
     jobs: int | None = None,
     constraints_file: Path | None = None,
+    hermetic: bool = True,
 ) -> None:
     """Bootstrap dependencies, build the resolved order, and repair wheels.
 
@@ -145,6 +146,9 @@ def run_fromager(
         jobs: Optional Fromager parallelism limit.
         constraints_file: Optional rendered build-config constraints file, applied
             to both bootstrap resolution and every build environment's pip install.
+        hermetic: Require Fromager network isolation for every build command.
+            Fromager's default silently falls back to non-isolated builds when
+            its startup probe fails; the explicit flag makes that a hard error.
 
     Raises:
         TaskError: A tool fails, the build summary is absent, or wheel repair fails.
@@ -152,6 +156,10 @@ def run_fromager(
     """
     output.mkdir(parents=True, exist_ok=False)
     common = _fromager_common_args(settings, overrides, jobs, constraints_file)
+    if hermetic:
+        # Explicit flag: fromager hard-fails when isolation is unavailable
+        # instead of silently building with network access.
+        common += ["--network-isolation"]
     cache = ["--cache-wheel-server-url", wheel_server] if wheel_server else []
     # Wheel ZIP timestamps must be at least 1980-01-01, even for reproducible builds.
     env = environment | {"FROMAGER_SDISTS_REPO": str(sdists), "SOURCE_DATE_EPOCH": "315532800"}
@@ -181,6 +189,7 @@ def run_fromager_checkout(
     overrides: Path = Path("/usr/local/share/fromager/overrides"),
     jobs: int | None = None,
     constraints_file: Path | None = None,
+    hermetic: bool = True,
 ) -> None:
     """Build a package from a pre-staged git checkout using Fromager's step commands.
 
@@ -218,6 +227,9 @@ def run_fromager_checkout(
         jobs: Optional Fromager parallelism limit.
         constraints_file: Optional rendered build-config constraints file, applied
             to every step's build environment pip install.
+        hermetic: Require Fromager network isolation for every build command.
+            Fromager's default silently falls back to non-isolated builds when
+            its startup probe fails; the explicit flag makes that a hard error.
 
     Raises:
         TaskError: A tool fails or no wheel is produced.
@@ -231,6 +243,10 @@ def run_fromager_checkout(
     work_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(checkout.parent), work_dir / base)
     common = _fromager_common_args(settings, overrides, jobs, constraints_file)
+    if hermetic:
+        # Explicit flag: fromager hard-fails when isolation is unavailable
+        # instead of silently building with network access.
+        common += ["--network-isolation"]
     env = environment | {"SOURCE_DATE_EPOCH": "315532800"}
     # See the wheel_server docstring above: "step" has no bootstrap-style PyPI
     # fallback for build-system/backend dependencies, so it always needs a real

@@ -59,6 +59,7 @@ def run(
     jobs: int | None = None,
     ai_assisted: bool = False,
     ai_models: str = "",
+    hermetic: bool = True,
 ) -> None:
     """Build and publish wheels, then stage their manifest for trusted-artifact creation.
 
@@ -92,6 +93,8 @@ def run(
         ai_assisted: Add AI attribution to the attached SBOM when True.
         ai_models: Comma-separated AI model IDs recorded with the attribution.
             Used only when ai_assisted is True.
+        hermetic: Require Fromager network isolation for every build command.
+            Wheel builds fail rather than silently fall back to network access.
 
     Raises:
         TaskError: Configuration, provenance, metadata, tools, or publication fail.
@@ -143,6 +146,7 @@ def run(
                 overrides=overrides,
                 jobs=jobs,
                 constraints_file=constraints_file,
+                hermetic=hermetic,
             )
         else:
             with log_stage("Locate restored sdist archive"):
@@ -159,6 +163,7 @@ def run(
                 overrides=overrides,
                 jobs=jobs,
                 constraints_file=constraints_file,
+                hermetic=hermetic,
             )
 
     artifact = workdir / "artifact"

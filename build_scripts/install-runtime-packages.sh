@@ -50,7 +50,10 @@ BASE_TOOLS=(autoconf automake bzip2 ca-certificates curl diffutils file make pat
 if dnf list available bison &>/dev/null; then
 	BASE_TOOLS+=(bison)
 fi
-BASE_TOOLS+=(glibc-locale-source glibc-langpack-en gnupg2 gzip hardlink hostname libcurl libxcrypt which)
+# iproute: required by Fromager's network isolation for wheel builds. Without
+# it Fromager's isolation probe fails and it silently builds wheels with
+# network access (LWLP-1290).
+BASE_TOOLS+=(glibc-locale-source glibc-langpack-en gnupg2 gzip hardlink hostname iproute libcurl libxcrypt which)
 # libnsl not available in UBI8, add if present
 if dnf list available libnsl &>/dev/null; then
 	BASE_TOOLS+=(libnsl)

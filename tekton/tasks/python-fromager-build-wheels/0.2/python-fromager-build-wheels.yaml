@@ -48,6 +48,13 @@ spec:
       description: Set to true to add AI attribution to the attached SBOM.
       type: string
       default: 'false'
+    - name: HERMETIC
+      description: >-
+        Require network isolation for all wheel build commands. Only 'true' is
+        accepted: the build fails if any other value is set, so hermetic builds
+        cannot be silently disabled.
+      type: string
+      default: 'true'
     - name: AI_MODELS
       description: Comma-separated AI model IDs, used when AI_ASSISTED is true.
       type: string
@@ -163,6 +170,7 @@ spec:
         - --pulp-secret=/mnt/pulp-secret
         - --ai-assisted=$(params.AI_ASSISTED)
         - --ai-models=$(params.AI_MODELS)
+        - --hermetic=$(params.HERMETIC)
       volumeMounts:
         - name: trusted-ca
           mountPath: /mnt/trusted-ca

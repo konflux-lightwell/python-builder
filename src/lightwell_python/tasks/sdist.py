@@ -37,6 +37,7 @@ def run(
     registry: Registry,
     runner: Runner,
     image_expires: str = "",
+    hermetic: bool = True,
 ) -> None:
     """Normalize a restored upstream sdist and publish its evidence-bearing OCI image.
 
@@ -52,6 +53,9 @@ def run(
         git_url: Source URL to report in CHAINS-GIT_URL.
         revision: Source commit to report in CHAINS-GIT_COMMIT.
         registry: Adapter for final OCI image publication.
+        hermetic: Require Fromager network isolation for normalization steps.
+            The default strategy repacks the exploded sdist without subprocesses,
+            so only PEP 517-configured build backends observe the isolation.
         runner: Adapter for Fromager prepare-source/build-sdist execution.
         image_expires: Optional Quay expiration annotation.
 
@@ -84,7 +88,21 @@ def run(
     for step in ("prepare-source", "build-sdist"):
         with log_stage(f"Fromager {step}"):
             runner.run(
-                ["fromager", "step", step, package.name, package.version], cwd=output, env=env
+                # Explicit isolation: fromager hard-fails when network
+                # isolation is unavailable instead of silently normalizing
+                # with network access. The default strategy repacks the
+                # exploded sdist without any subprocess, so only PEP 517
+                # backends are affected.
+                [
+                    "fromager",
+                    *(["--network-isolation"] if hermetic else []),
+                    "step",
+                    step,
+                    package.name,
+                    package.version,
+                ],
+                cwd=output,
+                env=env,
             )
 
     with log_stage("Verify normalized sdist and record transformation digests"):

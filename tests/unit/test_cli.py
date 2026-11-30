@@ -83,6 +83,8 @@ def test_cli_dispatches_all_task_inputs(tmp_path, monkeypatch, task, module, ext
     assert calls[0]["runner"].environment["GIT_SSL_CAINFO"] == str(ca)
     assert calls[0]["workdir"].is_dir()
     assert calls[0]["results"] == tmp_path / "results"
+    if task in {"build-wheels", "build-sdist"}:
+        assert calls[0]["hermetic"] is True
     assert cli.execute(task, args) == 0
     assert calls[0]["workdir"] != calls[1]["workdir"]
     assert f"Starting: Task {task} for demo==1.0" in caplog.text
@@ -271,6 +273,7 @@ def wheel_calls(tmp_path, monkeypatch):
     monkeypatch.setenv("RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.delenv("AI_ASSISTED", raising=False)
     monkeypatch.delenv("AI_MODELS", raising=False)
+    monkeypatch.delenv("HERMETIC", raising=False)
     return calls
 
 
@@ -317,3 +320,26 @@ def test_invalid_ai_assisted_is_rejected_before_publication(wheel_calls, caplog,
     assert cli.execute("build-wheels", [*WHEEL_REQUIRED_ARGS, f"--ai-assisted={value}"]) == 1
     assert wheel_calls == []
     assert f"ai-assisted must be true or false, got '{value}'" in caplog.text
+
+
+def test_hermetic_defaults_on(wheel_calls):
+    """Wheel builds require fromager network isolation unless explicitly disabled."""
+    assert cli.execute("build-wheels", WHEEL_REQUIRED_ARGS) == 0
+    assert wheel_calls[0]["hermetic"] is True
+
+
+def test_hermetic_accepts_true(wheel_calls):
+    """The explicit spelling used by the Tekton HERMETIC parameter parses."""
+    assert cli.execute("build-wheels", [*WHEEL_REQUIRED_ARGS, "--hermetic=true"]) == 0
+    assert wheel_calls[0]["hermetic"] is True
+
+
+@pytest.mark.parametrize("value", ["false", "", "yes", "0"])
+def test_hermetic_cannot_be_disabled(wheel_calls, caplog, value):
+    """Any non-true HERMETIC value fails the build: there is no non-hermetic
+    wheel-build mode, so isolation cannot be silently weakened.
+    """
+    caplog.set_level("INFO")
+    assert cli.execute("build-wheels", [*WHEEL_REQUIRED_ARGS, f"--hermetic={value}"]) == 1
+    assert wheel_calls == []
+    assert "hermetic wheel builds cannot be disabled" in caplog.text

@@ -79,6 +79,7 @@ def main() -> None:
 
     check_registry_auth()
     check_builder()
+    check_network_isolation()
 
     for parent in (Path.cwd(), Path.home()):
         with tempfile.TemporaryDirectory(dir=parent, prefix="builder-smoke-") as directory:
@@ -117,6 +118,27 @@ def check_registry_auth() -> None:
         if json.loads(result.stdout) != expected:
             raise RuntimeError("select-oci-auth did not select the repository credential")
     print("OK: select-oci-auth credential selection", flush=True)
+
+
+def check_network_isolation() -> None:
+    """Verify Fromager can isolate wheel builds from the network.
+
+    Fromager disables network isolation *silently* when its startup probe
+    fails, so wheel builds regress to full network access without any error.
+    Run Fromager's own probe here so the isolation requirements stay defined
+    by Fromager, and a base image or Fromager upgrade that breaks isolation
+    fails the task image build instead.
+    """
+    # The probe lives in Fromager's environment, not the isolated task venv.
+    run(
+        [
+            "/src/venv/bin/python",
+            "-c",
+            "from fromager.external_commands import detect_network_isolation;"
+            "detect_network_isolation()",
+        ]
+    )
+    print("OK: Fromager network isolation probe passed", flush=True)
 
 
 def check_builder() -> None:

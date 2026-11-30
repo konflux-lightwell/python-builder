@@ -110,6 +110,12 @@ def wheels_parser() -> argparse.ArgumentParser:
     _option(result, "jobs", type=int)
     _option(result, "ai-assisted", default="false")
     _option(result, "ai-models", default="")
+    _option(
+        result,
+        "hermetic",
+        default="true",
+        help="require fromager network isolation; only 'true' is accepted",
+    )
     return result
 
 
@@ -123,6 +129,12 @@ def sdist_parser() -> argparse.ArgumentParser:
     _publication_options(result)
     _option(result, "git-url", required=True)
     _option(result, "revision", required=True)
+    _option(
+        result,
+        "hermetic",
+        default="true",
+        help="require fromager network isolation; only 'true' is accepted",
+    )
     return result
 
 
@@ -159,6 +171,25 @@ def _parse_ai_assisted(value: str) -> bool:
     return normalized == "true"
 
 
+def _parse_hermetic(value: str) -> bool:
+    """Parse the hermetic-build switch used by CLI and Tekton inputs.
+
+    Args:
+        value: Raw option text. Surrounding whitespace and letter case are ignored.
+
+    Returns:
+        True for "true".
+
+    Raises:
+        TaskError: The value is anything other than true. There is deliberately
+            no non-hermetic wheel-build mode: an explicit false or empty value
+            fails the build rather than silently weakening build isolation.
+    """
+    if value.strip().lower() != "true":
+        raise TaskError(f"hermetic wheel builds cannot be disabled, got {value!r}")
+    return True
+
+
 def _run_wheels(args: argparse.Namespace, context: TaskContext) -> None:
     """Pass parsed wheel build inputs and registry credentials to the task."""
     wheels.run(
@@ -177,6 +208,7 @@ def _run_wheels(args: argparse.Namespace, context: TaskContext) -> None:
         jobs=args.jobs,
         ai_assisted=_parse_ai_assisted(args.ai_assisted),
         ai_models=args.ai_models,
+        hermetic=_parse_hermetic(args.hermetic),
     )
 
 
@@ -190,6 +222,7 @@ def _run_sdist(args: argparse.Namespace, context: TaskContext) -> None:
         git_url=args.git_url,
         revision=args.revision,
         image_expires=args.image_expires,
+        hermetic=_parse_hermetic(args.hermetic),
     )
 
 

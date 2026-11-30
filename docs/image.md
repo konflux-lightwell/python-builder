@@ -32,7 +32,10 @@ The exact default image pins are in Containerfile.cli.
 
 The build checks package dependencies and runs [runtime smoke checks](../tests/check_runtime.py)
 as UID 1001: CLI options, native tools, Fromager plugins (including `faiss_cpu`),
-writable directories, and credential selection using synthetic credentials.
+writable directories, credential selection using synthetic credentials, and
+Fromager's own network-isolation probe. A base image or Fromager upgrade that
+silently disables build network isolation fails the task image build; the
+isolation requirements themselves stay defined by Fromager.
 These probes do not contact a registry. To repeat them:
 
 ```sh

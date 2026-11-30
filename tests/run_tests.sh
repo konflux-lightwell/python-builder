@@ -185,5 +185,32 @@ autoreconf -ifv
 ./configure
 popd
 
+# fromager network isolation: wheel builds must run without network access.
+# Fromager's startup probe degrades silently to non-isolated builds, so verify
+# both that its isolation wrapper works and that it actually blocks outbound
+# traffic (LWLP-1290). The wrapper is located through Fromager itself so this
+# test follows whatever isolation mechanism Fromager ships.
+ISOLATION_WRAPPER=$(/src/venv/bin/python -c "from fromager.external_commands import NETWORK_ISOLATION; print(NETWORK_ISOLATION[0])")
+if [ -z "${ISOLATION_WRAPPER}" ] || [ ! -x "${ISOLATION_WRAPPER}" ]; then
+	echo "fromager network isolation wrapper is unavailable: '${ISOLATION_WRAPPER}'"
+	exit 1
+fi
+if ! "${ISOLATION_WRAPPER}" true; then
+	echo "fromager network isolation wrapper cannot execute commands"
+	exit 1
+fi
+# A build environment with outbound network must not reach it from inside the
+# isolated namespace. Skip the reachability half when this test environment
+# itself has no network, so the check cannot pass vacuously either way.
+if curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
+	if "${ISOLATION_WRAPPER}" curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
+		echo "network is reachable inside fromager's isolated build namespace"
+		exit 1
+	fi
+	echo "OK: outbound network blocked inside fromager's isolated build namespace"
+else
+	echo "SKIP: no outbound network in this environment; wrapper execution was still verified"
+fi
+
 # final report
 echo "run_tests successful!"

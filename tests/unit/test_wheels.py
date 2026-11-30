@@ -1187,3 +1187,72 @@ def test_manifest_classifies_prebuilt_and_skipped_dependencies(tmp_path, build_t
             {"name": "skipped-dep", "version": "3.0"},
         ],
     }
+
+
+def test_run_fromager_requires_network_isolation_by_default(tmp_path, make_wheel):
+    """Every fromager invocation must pass --network-isolation before the
+    subcommand: fromager's default silently disables isolation when its
+    startup probe fails, so the explicit flag turns that into a hard error.
+    """
+    (tmp_path / "sdists").mkdir()
+    runner = wheel_builder(make_wheel)
+    run_fromager(
+        runner,
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+    )
+    fromager_calls = [args for args, _ in runner.calls if args[0] == "fromager"]
+    assert len(fromager_calls) == 2
+    for args in fromager_calls:
+        assert "--network-isolation" in args
+        subcommand = next(a for a in args[1:] if a in {"bootstrap", "build-sequence"})
+        assert args.index("--network-isolation") < args.index(subcommand)
+
+
+def test_run_fromager_can_opt_out_of_network_isolation(tmp_path, make_wheel):
+    """hermetic=False restores the pre-flag behavior for callers that need it."""
+    (tmp_path / "sdists").mkdir()
+    runner = wheel_builder(make_wheel)
+    run_fromager(
+        runner,
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+        hermetic=False,
+    )
+    fromager_calls = [args for args, _ in runner.calls if args[0] == "fromager"]
+    assert len(fromager_calls) == 2
+    for args in fromager_calls:
+        assert "--network-isolation" not in args
+
+
+def test_run_fromager_checkout_requires_network_isolation(tmp_path, make_wheel):
+    """Checkout step builds must also run under --network-isolation."""
+    calls = []
+
+    def record(args, kwargs):
+        calls.append(args)
+        if "step" in args and args[args.index("step") + 1] == "build-wheel":
+            make_wheel(kwargs["cwd"] / "wheels-repo/build")
+
+    runner = FakeRunner(record)
+    inner = _stage_checkout(tmp_path, "demo-1.0+rhlw.1")
+    run_fromager_checkout(
+        runner,
+        tmp_path / "output",
+        inner,
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        "1.0+rhlw.1",
+        {},
+    )
+    step_calls = [c for c in calls if c[0] == "fromager" and "step" in c]
+    assert len(step_calls) == 3
+    for args in step_calls:
+        assert "--network-isolation" in args
+        assert args.index("--network-isolation") < args.index("step")

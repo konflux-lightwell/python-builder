@@ -223,6 +223,11 @@ for PACKAGE in "${PACKAGES[@]}"; do
         fromager_args+=(--constraints-file "$f")
     done
 
+    # Require network isolation for every build command. Fromager's default
+    # silently falls back to non-isolated builds when its startup probe fails;
+    # the explicit flag turns that into a hard error (LWLP-1290).
+    fromager_args+=(--network-isolation)
+
     if [ -n "$CHECKOUT_ROOT" ]; then
         # Git-checkout mode: build this single package directly from a
         # pre-staged checkout using fromager's "step" commands, instead of
@@ -316,6 +321,7 @@ for PACKAGE in "${PACKAGES[@]}"; do
         for f in "${CONSTRAINT_FILES[@]}"; do
             fromager_build_args+=(--constraints-file "$f")
         done
+        fromager_build_args+=(--network-isolation)
         fromager_build_args+=(build-sequence work-dir/build-order.json)
 
         if [ -n "$WHEEL_SERVER_URL" ]; then

@@ -154,12 +154,13 @@ def test_normalize_preserves_evidence_and_binds_digests(tmp_path, sdist_input, c
     work.mkdir()
 
     def normalize(args, kwargs):
-        if args[2] == "build-sdist":
+        if args[3] == "build-sdist":
             built = kwargs["cwd"] / "sdists-repo/builds/demo-1.0.tar.gz"
             built.parent.mkdir()
             built.write_bytes(b"normalized")
 
     registry = FakeRegistry()
+    runner = FakeRunner(normalize)
     sdist.run(
         workdir=work,
         results=tmp_path / "results",
@@ -169,11 +170,16 @@ def test_normalize_preserves_evidence_and_binds_digests(tmp_path, sdist_input, c
         git_url="https://git.test/demo",
         revision="abc",
         registry=registry,
-        runner=FakeRunner(normalize),
+        runner=runner,
     )
     artifact = work / "artifact"
     assert (artifact / "evidence.bin").read_bytes() == b"opaque evidence\x00"
     assert (artifact / "downloads/demo-1.0.tar.gz").read_bytes() == b"acquired"
+    # Normalization steps must run under fromager network isolation.
+    step_calls = [args for args, _ in runner.calls if args[0] == "fromager"]
+    assert len(step_calls) == 2
+    for args in step_calls:
+        assert args[1] == "--network-isolation"
     transformation = read_json(artifact / "sdist-transformation.json")
     assert transformation["input"]["sha256"] == sha256(sdist_input / "downloads/demo-1.0.tar.gz")
     assert transformation["output"]["sha256"] == sha256(artifact / "demo-1.0.tar.gz")
