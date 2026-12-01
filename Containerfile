@@ -216,7 +216,7 @@ COPY build_scripts/build-rust.sh /opt/_internal/build_scripts/
 # version is pinned in the URL. Per-arch rustup-init sha256 digests live in
 # build-rust.sh (matched to this RUSTUP_VERSION).
 RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
-    export RUST_VERSION=1.98.1 && \
+    export RUST_VERSION=1.100.1 && \
     export RUSTUP_VERSION=1.29.1 && \
     export RUSTUP_DOWNLOAD_URL=https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION} && \
     /tmp/cross-compiler/entrypoint /opt/_internal/build_scripts/build-rust.sh
