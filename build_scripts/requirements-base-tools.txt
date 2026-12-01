@@ -20,9 +20,9 @@ packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
     # via pipx
-pipx==1.18.19 \
-    --hash=sha256:2ee63572a0ba01ebb977781db3ece8df61c66b750b9ee9ced3effdbca34da861 \
-    --hash=sha256:f93b4c137a9424a311aa98090ef220f560e470092d30b43eb824722479a4e589
+pipx==1.19.2 \
+    --hash=sha256:16a684b0cf3a000db3911c6254cc21168d91335f39b2001fb9211e40fe2a65d3 \
+    --hash=sha256:dad00de58d824001ad9951e42066ff2d65cf44a67073097fa39c5848258d75dc
     # via -r build_scripts/requirements-base-tools.in
 platformdirs==4.13.5 \
     --hash=sha256:05831adf87d392760f4b5c3a0a95579ab5a10b18b9b9bd43680dcb47544788a0 \
