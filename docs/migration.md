@@ -73,6 +73,8 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   isolation at `/usr/local/libexec/netguard`, a self-imposed seccomp filter
   denying `socket(AF_INET/AF_INET6)` for wrapped processes and their
   descendants. Kernel-enforced and unprivileged; see `docs/image.md`.
+  The `iproute` base package added for Fromager's wrapper is removed again:
+  netguard runs no namespace setup and needs no extra packages.
 
 - Build-config validation accepts optional package rename `aliases`, matching
   calunga-python: a list of unique, nonempty strings, including an empty list.
