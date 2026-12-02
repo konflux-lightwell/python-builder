@@ -24,10 +24,12 @@ spec:
     value: quay.io/redhat-user-workloads/lightwell-catalog-tenant/python-builder/python-builder:{{revision}}
   - name: dockerfile
     value: Containerfile
+  - name: build-image-index
+    value: 'true'
   pipelineRef:
-    name: docker-build-multi-platform-oci-ta
+    name: docker-build-oci-ta
   taskRunSpecs:
-  - pipelineTaskName: build-images
+  - pipelineTaskName: build-container
     timeout: 3h
     stepSpecs:
     - name: build
