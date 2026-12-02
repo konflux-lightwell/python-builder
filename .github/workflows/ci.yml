@@ -1,7 +1,25 @@
-name: Python task package
+name: CI
 on:
+  # PRs run the full suite via the pull_request event; restrict push runs
+  # to main so a PR-branch push does not trigger a duplicate workflow (the
+  # push and merge refs have different concurrency groups, so nothing
+  # cancels the duplicate).
+  #
+  # Skip runs whose changes no job in this workflow consumes. Keep the
+  # ignore list conservative: .tekton/ and Containerfile changes MUST run
+  # (the drift job exists for them), even though the task-package suite
+  # does not consume them. Path filters are per-event in the Actions
+  # schema; there is no workflow-level paths-ignore.
   push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
