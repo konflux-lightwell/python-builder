@@ -28,6 +28,21 @@ COPY --from=oras-bin /usr/local/bin/get-reference-base /usr/local/bin/get-refere
 COPY --from=oras-bin /usr/bin/yq /usr/bin/yq
 # Publication clients are installed here; the base supplies the build toolchain.
 COPY --from=cosign-bin /ko-app/cosign /usr/local/bin/cosign
+# netguard replaces fromager's unshare-based network isolation, which the
+# Konflux restricted SCC blocks (LWLP-1290). Compiled from source so the
+# binary has no runtime library dependencies; the base supplies gcc and the
+# kernel headers. See netguard/netguard.c.
+COPY netguard/netguard.c /usr/local/src/netguard.c
+RUN gcc -O2 -o /usr/local/libexec/netguard /usr/local/src/netguard.c && \
+    chmod 0755 /usr/local/libexec/netguard && rm /usr/local/src/netguard.c
+# Redirect fromager's --network-isolation to netguard inside the fromager
+# environment, before fromager's own modules are imported. The .pth executes
+# on every /src/venv interpreter startup.
+COPY netguard/lightwell_netguard_isolation.py netguard/lightwell-netguard-isolation.pth /tmp/netguard-install/
+RUN SITE=$(/src/venv/bin/python -c 'import site; print(site.getsitepackages()[0])') && \
+    install -m 0644 /tmp/netguard-install/lightwell_netguard_isolation.py "$SITE/" && \
+    install -m 0644 /tmp/netguard-install/lightwell-netguard-isolation.pth "$SITE/" && \
+    rm -rf /tmp/netguard-install
 # Both stages share the base interpreter and the environment's absolute path.
 COPY --from=task-package-build /opt/lightwell /opt/lightwell
 COPY tests/check_runtime.py /usr/local/libexec/lightwell-check-runtime.py

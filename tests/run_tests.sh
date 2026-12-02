@@ -185,11 +185,12 @@ autoreconf -ifv
 ./configure
 popd
 
-# fromager network isolation: wheel builds must run without network access.
-# Fromager's startup probe degrades silently to non-isolated builds, so verify
-# both that its isolation wrapper works and that it actually blocks outbound
-# traffic (LWLP-1290). The wrapper is located through Fromager itself so this
-# test follows whatever isolation mechanism Fromager ships.
+# fromager network isolation: wheel builds must run without network access
+# (LWLP-1290). The task image redirects fromager's isolation to netguard, a
+# self-imposed seccomp filter, because the unshare(1) namespaces fromager
+# uses upstream cannot be created under the Konflux restricted SCC. The
+# wrapper is located through Fromager itself so this test follows whatever
+# isolation mechanism is wired into the environment.
 ISOLATION_WRAPPER=$(/src/venv/bin/python -c "from fromager.external_commands import NETWORK_ISOLATION; print(NETWORK_ISOLATION[0])")
 if [ -z "${ISOLATION_WRAPPER}" ] || [ ! -x "${ISOLATION_WRAPPER}" ]; then
 	echo "fromager network isolation wrapper is unavailable: '${ISOLATION_WRAPPER}'"
@@ -199,17 +200,65 @@ if ! "${ISOLATION_WRAPPER}" true; then
 	echo "fromager network isolation wrapper cannot execute commands"
 	exit 1
 fi
+
+# Wrapped processes must be unable to create AF_INET sockets. Socket creation
+# needs no network, so this also holds in environments without connectivity.
+if "${ISOLATION_WRAPPER}" /src/venv/bin/python -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)" 2>/dev/null; then
+	echo "wrapped process created an AF_INET socket: isolation is not enforced"
+	exit 1
+fi
+echo "OK: AF_INET sockets denied inside fromager's build isolation"
+
+# Local IPC must keep working inside the wrapper.
+if ! "${ISOLATION_WRAPPER}" /src/venv/bin/python -c "import socket; a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM); a.send(b'x'); assert b.recv(1) == b'x'"; then
+	echo "Unix sockets are broken inside fromager's build isolation"
+	exit 1
+fi
+echo "OK: Unix sockets available inside fromager's build isolation"
+
 # A build environment with outbound network must not reach it from inside the
-# isolated namespace. Skip the reachability half when this test environment
-# itself has no network, so the check cannot pass vacuously either way.
+# isolation. Skip the reachability half when this test environment itself has
+# no network, so the check cannot pass vacuously either way.
 if curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
 	if "${ISOLATION_WRAPPER}" curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
-		echo "network is reachable inside fromager's isolated build namespace"
+		echo "network is reachable inside fromager's build isolation"
 		exit 1
 	fi
-	echo "OK: outbound network blocked inside fromager's isolated build namespace"
+	echo "OK: outbound network blocked inside fromager's build isolation"
 else
-	echo "SKIP: no outbound network in this environment; wrapper execution was still verified"
+	echo "SKIP: no outbound network in this environment; socket denial was still verified"
+fi
+
+# Adversarial wheel build: a PEP 517 backend that tries to fetch from the
+# network during build_wheel must be denied, and the build must still
+# succeed. This proves builds are hermetic, not merely that they can be.
+# Requires outbound network (for the sanity control that the unwrapped
+# environment can fetch), so it is skipped rather than passed vacuously
+# without it.
+if curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
+	ADVERSARIAL_WORK=$(mktemp -d)
+	mkdir -p "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0"
+	cp -rf "${MY_DIR}/netguard/adversarial"/* "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0/"
+	rm -f /tmp/netguard-adversarial-result.txt
+	if ! (cd "${ADVERSARIAL_WORK}" && HOME="${ADVERSARIAL_WORK}" \
+		/src/venv/bin/fromager --network-isolation \
+		--work-dir "${ADVERSARIAL_WORK}/work-dir" \
+		step build-wheel adversarial 1.0 >/dev/null); then
+		echo "adversarial wheel build failed"
+		exit 1
+	fi
+	if [ ! -f /tmp/netguard-adversarial-result.txt ]; then
+		echo "adversarial build backend never ran"
+		exit 1
+	fi
+	if ! grep -q "^FETCH_DENIED" /tmp/netguard-adversarial-result.txt; then
+		echo "adversarial build was not network-isolated:"
+		cat /tmp/netguard-adversarial-result.txt
+		exit 1
+	fi
+	echo "OK: adversarial build backend could not reach the network"
+else
+	echo "SKIP: no outbound network; adversarial build not exercised"
 fi
 
 # final report

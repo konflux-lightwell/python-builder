@@ -1,0 +1,4 @@
+[build-system]
+requires = []
+build-backend = "adversarial_backend"
+backend-path = ["."]
