@@ -121,24 +121,77 @@ def check_registry_auth() -> None:
 
 
 def check_network_isolation() -> None:
-    """Verify Fromager can isolate wheel builds from the network.
+    """Verify wheel builds are isolated from the network by netguard.
 
-    Fromager disables network isolation *silently* when its startup probe
-    fails, so wheel builds regress to full network access without any error.
-    Run Fromager's own probe here so the isolation requirements stay defined
-    by Fromager, and a base image or Fromager upgrade that breaks isolation
-    fails the task image build instead.
+    Fromager's upstream isolation uses unshare(1) network namespaces, which
+    the Konflux restricted SCC (seccompProfile RuntimeDefault) blocks, so it
+    can never engage in the tenant. The task image redirects fromager's
+    isolation to netguard, a self-imposed seccomp filter that denies
+    socket(AF_INET/AF_INET6) for the wrapped process and its descendants
+    (LWLP-1290). Verify here, without needing network access, that:
+
+    - the redirect is active in the fromager environment,
+    - a wrapped process cannot create an AF_INET socket (kernel-enforced),
+    - a wrapped process can still use Unix sockets (local IPC),
+    so an image or fromager change that breaks build isolation fails the
+    task image build instead of producing non-hermetic builds.
     """
-    # The probe lives in Fromager's environment, not the isolated task venv.
-    run(
+    # The redirect module lives in the fromager environment, not the task venv.
+    wrapper_check = (
+        "from fromager import external_commands; "
+        "cmd = external_commands.network_isolation_cmd(); "
+        "print(cmd[0])"
+    )
+    result = subprocess.run(
+        ["/src/venv/bin/python", "-c", wrapper_check],
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    wrapper = result.stdout.strip()
+    if not wrapper or not os.path.exists(wrapper):
+        raise RuntimeError(
+            "fromager network isolation is not redirected to netguard "
+            f"(network_isolation_cmd: {wrapper!r})"
+        )
+    print(f"OK: fromager network isolation redirected to {wrapper}", flush=True)
+
+    # Wrapped AF_INET socket creation must fail with EAFNOSUPPORT. Creating
+    # a socket needs no network, so this assertion also holds in build
+    # environments without outbound connectivity.
+    denial = subprocess.run(
         [
+            wrapper,
             "/src/venv/bin/python",
             "-c",
-            "from fromager.external_commands import detect_network_isolation;"
-            "detect_network_isolation()",
+            "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    if denial.returncode == 0:
+        raise RuntimeError("netguard did not deny AF_INET socket creation")
+    if "Errno 97" not in denial.stdout:
+        raise RuntimeError(
+            f"netguard denial is not the expected kernel EAFNOSUPPORT:\n{denial.stdout}"
+        )
+    print("OK: netguard denies AF_INET sockets for wrapped processes", flush=True)
+
+    # Local IPC must keep working inside the wrapper.
+    run(
+        [
+            wrapper,
+            "/src/venv/bin/python",
+            "-c",
+            "import socket; a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM); "
+            "a.send(b'x'); assert b.recv(1) == b'x'",
         ]
     )
-    print("OK: Fromager network isolation probe passed", flush=True)
+    print("OK: Unix sockets still available inside netguard", flush=True)
 
 
 def check_builder() -> None:

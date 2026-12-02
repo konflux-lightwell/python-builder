@@ -32,10 +32,20 @@ The exact default image pins are in Containerfile.cli.
 
 The build checks package dependencies and runs [runtime smoke checks](../tests/check_runtime.py)
 as UID 1001: CLI options, native tools, Fromager plugins (including `faiss_cpu`),
-writable directories, credential selection using synthetic credentials, and
-Fromager's own network-isolation probe. A base image or Fromager upgrade that
-silently disables build network isolation fails the task image build; the
-isolation requirements themselves stay defined by Fromager.
+writable directories, credential selection using synthetic credentials, and the
+netguard build-isolation checks. `netguard` (`netguard/netguard.c`) replaces
+Fromager's upstream `unshare(1)`-based network isolation, which restricted
+build environments cannot support: it is a self-imposed seccomp filter that
+denies `socket(AF_INET/AF_INET6)` — kernel-enforced, inherited by all
+descendants, no privileges required. The Fromager environment imports a
+redirect (`netguard/lightwell_netguard_isolation.py`, installed via a `.pth`
+entry) so Fromager's `--network-isolation` flag and startup probe use netguard
+transparently. The smoke checks verify the redirect is active, that wrapped
+processes cannot create network sockets, and that Unix sockets still work; an
+image or Fromager change that breaks build isolation fails the task image
+build. Wrapped builds also lose loopback TCP (the filter cannot distinguish
+destinations); Fromager stages build dependencies before invoking PEP 517
+backends, so wheel builds do not need it.
 These probes do not contact a registry. To repeat them:
 
 ```sh

@@ -64,6 +64,16 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   Sdist normalization's default strategy repacks the exploded source without
   subprocesses, so only PEP 517-configured backends observe the change.
 
+- Build isolation is provided by `netguard`, not Fromager's upstream
+  `unshare(1)` namespaces: restricted build environments block the syscalls
+  namespace creation needs, so upstream isolation can never engage there and
+  the explicit `--network-isolation` flag would fail every build. The task
+  image installs a redirect in the Fromager environment
+  (`netguard/lightwell_netguard_isolation.py`) that points Fromager's
+  isolation at `/usr/local/libexec/netguard`, a self-imposed seccomp filter
+  denying `socket(AF_INET/AF_INET6)` for wrapped processes and their
+  descendants. Kernel-enforced and unprivileged; see `docs/image.md`.
+
 - Build-config validation accepts optional package rename `aliases`, matching
   calunga-python: a list of unique, nonempty strings, including an empty list.
   Aliases are metadata and do not change the builder's primary package identity.
