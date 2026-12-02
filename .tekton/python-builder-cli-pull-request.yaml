@@ -8,7 +8,21 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "true"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main"
+    pipelinesascode.tekton.dev/on-cel-expression: >-
+      event == "pull_request" && target_branch == "main" && (
+      "Containerfile.cli".pathChanged() ||
+      "netguard/***".pathChanged() ||
+      "src/***".pathChanged() ||
+      "pyproject.toml".pathChanged() ||
+      "uv.lock".pathChanged() ||
+      "README.md".pathChanged() ||
+      "LICENSE".pathChanged() ||
+      "NOTICE".pathChanged() ||
+      "tests/check_runtime.py".pathChanged() ||
+      "tests/netguard/***".pathChanged() ||
+      ".tekton/docker-build-oci-ta.yaml".pathChanged() ||
+      ".tekton/python-builder-cli-pull-request.yaml".pathChanged()
+      )
   labels:
     appstudio.openshift.io/application: python-builder
     appstudio.openshift.io/component: python-builder-cli
