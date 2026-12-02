@@ -8,8 +8,26 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  tekton-drift:
+    name: Tekton trigger drift check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.7'
+          python-version: '3.12'
+          enable-cache: true
+      - run: uv sync --locked
+      # Repository-infrastructure checks (not task-package unit tests):
+      # Containerfile COPY sources vs CEL build triggers, PipelineRun
+      # references, and event-string sanity. Runs once, not in the Python
+      # matrix.
+      - run: uv run --no-sync pytest tests/ci
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
