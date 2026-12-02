@@ -7,7 +7,7 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
-    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main" && ( "tekton/tasks/python-fromager-build-sdist/0.2/***".pathChanged() || ".tekton/fromager-build-sdist-push.yaml".pathChanged() )
+    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main" && ( "tekton/tasks/python-fromager-build-sdist/0.2/***".pathChanged() || ".tekton/tkn-bundle-oci-ta.yaml".pathChanged() || ".tekton/fromager-build-sdist-push.yaml".pathChanged() )
   labels:
     appstudio.openshift.io/application: build-tasks
     appstudio.openshift.io/component: fromager-build-sdist
