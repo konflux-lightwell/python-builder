@@ -11,6 +11,7 @@ import argparse
 import importlib.metadata
 import json
 import os
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +81,7 @@ def main() -> None:
     check_registry_auth()
     check_builder()
     check_network_isolation()
+    check_adversarial_build()
 
     for parent in (Path.cwd(), Path.home()):
         with tempfile.TemporaryDirectory(dir=parent, prefix="builder-smoke-") as directory:
@@ -126,9 +128,9 @@ def check_network_isolation() -> None:
     Fromager's upstream isolation uses unshare(1) network namespaces, which
     the Konflux restricted SCC (seccompProfile RuntimeDefault) blocks, so it
     can never engage in the tenant. The task image redirects fromager's
-    isolation to netguard, a self-imposed seccomp filter that denies
-    socket(AF_INET/AF_INET6) for the wrapped process and its descendants
-    (LWLP-1290). Verify here, without needing network access, that:
+    isolation to netguard, a self-imposed seccomp filter that denies network
+    sockets for the wrapped process and its descendants -- only AF_UNIX is
+    allowed (LWLP-1290). Verify here, without needing network access, that:
 
     - the redirect is active in the fromager environment,
     - a wrapped process cannot create an AF_INET socket (kernel-enforced),
@@ -161,25 +163,84 @@ def check_network_isolation() -> None:
     # Wrapped AF_INET socket creation must fail with EAFNOSUPPORT. Creating
     # a socket needs no network, so this assertion also holds in build
     # environments without outbound connectivity.
-    denial = subprocess.run(
-        [
-            wrapper,
-            "/src/venv/bin/python",
-            "-c",
-            "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)",
-        ],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=60,
-    )
-    if denial.returncode == 0:
-        raise RuntimeError("netguard did not deny AF_INET socket creation")
-    if "Errno 97" not in denial.stdout:
-        raise RuntimeError(
-            f"netguard denial is not the expected kernel EAFNOSUPPORT:\n{denial.stdout}"
+    for family, label in (
+        ("socket.AF_INET", "AF_INET"),
+        ("socket.AF_INET6", "AF_INET6"),
+    ):
+        denial = subprocess.run(
+            [
+                wrapper,
+                "/src/venv/bin/python",
+                "-c",
+                f"import socket; socket.socket({family}, socket.SOCK_STREAM)",
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
         )
-    print("OK: netguard denies AF_INET sockets for wrapped processes", flush=True)
+        if denial.returncode == 0:
+            raise RuntimeError(f"netguard did not deny {label} socket creation")
+        if "Errno 97" not in denial.stdout:
+            raise RuntimeError(
+                f"netguard {label} denial is not the expected kernel EAFNOSUPPORT:\n{denial.stdout}"
+            )
+    print("OK: netguard denies AF_INET/AF_INET6 sockets for wrapped processes", flush=True)
+
+    # Syscalls netguard denies with EPERM, per architecture: io_uring_setup
+    # (io_uring can create sockets without socket(), which seccomp cannot
+    # filter), pidfd_getfd and ptrace (steal from or inject into the
+    # unfiltered parent), and process_vm_readv/writev/process_madvise
+    # (parent memory access via the kernel's own PTRACE_MODE_ATTACH check,
+    # not blocked by denying ptrace). A kernel lacking a syscall returns
+    # ENOSYS when unwrapped, so requiring EPERM specifically proves the
+    # filter engaged rather than the syscall being absent.
+    machine = platform.machine()
+    denied_syscalls = {
+        "x86_64": {
+            "io_uring_setup": 425,
+            "pidfd_getfd": 438,
+            "ptrace": 101,
+            "process_vm_readv": 310,
+            "process_vm_writev": 311,
+            "process_madvise": 440,
+        },
+        "aarch64": {
+            "io_uring_setup": 425,
+            "pidfd_getfd": 438,
+            "ptrace": 117,
+            "process_vm_readv": 270,
+            "process_vm_writev": 271,
+            "process_madvise": 440,
+        },
+    }
+    numbers = denied_syscalls.get(machine)
+    if numbers is None:
+        raise RuntimeError(f"no netguard deny-syscall table for {machine}")
+    for name, number in numbers.items():
+        denial = subprocess.run(
+            [
+                wrapper,
+                "/src/venv/bin/python",
+                "-c",
+                "import ctypes, errno; "
+                "libc = ctypes.CDLL(None, use_errno=True); "
+                f"rc = libc.syscall({number}, 0, 0); "
+                "err = ctypes.get_errno(); "
+                f"raise SystemExit(0 if rc == -1 and err == errno.EPERM else "
+                f"f'{name} not denied: rc={{rc}} errno={{err}}')",
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
+        )
+        if denial.returncode != 0:
+            raise RuntimeError(f"netguard did not deny {name} with EPERM:\n{denial.stdout}")
+    print(
+        f"OK: netguard denies bypass/theft syscalls for {machine}",
+        flush=True,
+    )
 
     # Local IPC must keep working inside the wrapper.
     run(
@@ -243,6 +304,77 @@ def check_fromager_plugins() -> None:
     for plugin in sorted(plugins, key=lambda entry: entry.name):
         plugin.load()
         print(f"OK: Fromager override {plugin.name}", flush=True)
+
+
+def check_adversarial_build() -> None:
+    """Build a wheel whose PEP 517 backend opens a network socket at build time.
+
+    The fixture backend (installed next to this script) tries to create an
+    AF_INET socket inside build_wheel and fails the build if it succeeds;
+    when the socket is denied with the kernel EAFNOSUPPORT that netguard
+    returns, it produces a valid wheel. A successful fromager build of the
+    fixture therefore proves that builds are hermetic, not merely that they
+    can succeed. The probe needs no network connectivity, so this check
+    runs unconditionally, including in hermetic image builds.
+    """
+    # Sanity control, also network-free: unwrapped, the same socket call
+    # must succeed. It distinguishes a genuine netguard denial from an
+    # environment where AF_INET is unavailable for other reasons.
+    unwrapped = subprocess.run(
+        [
+            "/src/venv/bin/python",
+            "-c",
+            "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    if unwrapped.returncode != 0:
+        raise RuntimeError(
+            "sanity control failed: AF_INET sockets are unavailable even "
+            f"without netguard:\n{unwrapped.stdout}"
+        )
+
+    fixture = Path(__file__).resolve().parent / "netguard-adversarial"
+    with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="adversarial-") as workdir:
+        work = Path(workdir)
+        # Private result path inside the per-run temp directory, passed to
+        # the build backend through the environment; fromager forwards its
+        # environment to wrapped build subprocesses.
+        result_file = work / "adversarial-result.txt"
+        source = work / "work-dir" / "adversarial-1.0" / "adversarial-1.0"
+        source.mkdir(parents=True)
+        shutil.copytree(fixture, source, dirs_exist_ok=True)
+        build = subprocess.run(
+            [
+                "/src/venv/bin/fromager",
+                "--network-isolation",
+                "--work-dir",
+                str(work / "work-dir"),
+                "step",
+                "build-wheel",
+                "adversarial",
+                "1.0",
+            ],
+            cwd=work,
+            env={
+                **os.environ,
+                "HOME": str(work),
+                "NETGUARD_ADVERSARIAL_RESULT": str(result_file),
+            },
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=300,
+        )
+        outcome = result_file.read_text().strip() if result_file.exists() else "(no result)"
+    if build.returncode != 0:
+        raise RuntimeError(f"adversarial wheel build failed:\n{build.stdout}")
+    if outcome != "DENIED_EAFNOSUPPORT":
+        raise RuntimeError(f"adversarial build was not network-isolated: {outcome}\n{build.stdout}")
+    print("OK: adversarial build backend could not create a network socket", flush=True)
 
 
 if __name__ == "__main__":

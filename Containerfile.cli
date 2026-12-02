@@ -46,6 +46,8 @@ RUN SITE=$(/src/venv/bin/python -c 'import site; print(site.getsitepackages()[0]
 # Both stages share the base interpreter and the environment's absolute path.
 COPY --from=task-package-build /opt/lightwell /opt/lightwell
 COPY tests/check_runtime.py /usr/local/libexec/lightwell-check-runtime.py
+# Adversarial hermeticity fixture exercised by the runtime check above.
+COPY tests/netguard/adversarial /usr/local/libexec/netguard-adversarial
 # Fromager and existing builder scripts keep their original Python interpreter.
 ENV PATH=${PATH}:/opt/lightwell/bin
 ENV PYTHONDONTWRITEBYTECODE=1

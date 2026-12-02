@@ -201,6 +201,38 @@ if ! "${ISOLATION_WRAPPER}" true; then
 	exit 1
 fi
 
+# netguard must deny the bypass/theft syscalls with EPERM (per-arch
+# numbers, matching netguard.c). Requiring EPERM specifically proves the
+# filter engaged rather than the syscall being absent from the kernel.
+case "$(uname -m)" in
+	x86_64)
+		DENIED_SYSCALLS="io_uring_setup:425 pidfd_getfd:438 ptrace:101 process_vm_readv:310 process_vm_writev:311 process_madvise:440"
+		;;
+	aarch64)
+		DENIED_SYSCALLS="io_uring_setup:425 pidfd_getfd:438 ptrace:117 process_vm_readv:270 process_vm_writev:271 process_madvise:440"
+		;;
+	*)
+		echo "no netguard deny-syscall table for $(uname -m)"
+		exit 1
+		;;
+esac
+for ENTRY in ${DENIED_SYSCALLS}; do
+	NAME="${ENTRY%%:*}"
+	NR="${ENTRY##*:}"
+	if ! ISOLATION_WRAPPER /src/venv/bin/python -c "
+import ctypes, errno
+libc = ctypes.CDLL(None, use_errno=True)
+rc = libc.syscall(${NR}, 0, 0)
+err = ctypes.get_errno()
+raise SystemExit(0 if rc == -1 and err == errno.EPERM else 1)
+"; then
+		echo "netguard did not deny ${NAME} with EPERM"
+		exit 1
+	fi
+done
+echo "OK: netguard denies bypass/theft syscalls for $(uname -m)"
+
+
 # Wrapped processes must be unable to create AF_INET sockets. Socket creation
 # needs no network, so this also holds in environments without connectivity.
 if "${ISOLATION_WRAPPER}" /src/venv/bin/python -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)" 2>/dev/null; then
@@ -229,37 +261,34 @@ else
 	echo "SKIP: no outbound network in this environment; socket denial was still verified"
 fi
 
-# Adversarial wheel build: a PEP 517 backend that tries to fetch from the
-# network during build_wheel must be denied, and the build must still
-# succeed. This proves builds are hermetic, not merely that they can be.
-# Requires outbound network (for the sanity control that the unwrapped
-# environment can fetch), so it is skipped rather than passed vacuously
-# without it.
-if curl -fsS --max-time 10 https://pypi.org/simple/ >/dev/null 2>&1; then
-	ADVERSARIAL_WORK=$(mktemp -d)
-	mkdir -p "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0"
-	cp -rf "${MY_DIR}/netguard/adversarial"/* "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0/"
-	rm -f /tmp/netguard-adversarial-result.txt
-	if ! (cd "${ADVERSARIAL_WORK}" && HOME="${ADVERSARIAL_WORK}" \
-		/src/venv/bin/fromager --network-isolation \
-		--work-dir "${ADVERSARIAL_WORK}/work-dir" \
-		step build-wheel adversarial 1.0 >/dev/null); then
-		echo "adversarial wheel build failed"
-		exit 1
-	fi
-	if [ ! -f /tmp/netguard-adversarial-result.txt ]; then
-		echo "adversarial build backend never ran"
-		exit 1
-	fi
-	if ! grep -q "^FETCH_DENIED" /tmp/netguard-adversarial-result.txt; then
-		echo "adversarial build was not network-isolated:"
-		cat /tmp/netguard-adversarial-result.txt
-		exit 1
-	fi
-	echo "OK: adversarial build backend could not reach the network"
-else
-	echo "SKIP: no outbound network; adversarial build not exercised"
+# Adversarial wheel build: a PEP 517 backend that tries to open a network
+# socket during build_wheel must be denied with the kernel EAFNOSUPPORT that
+# netguard returns, and the build must still succeed. This proves builds are
+# hermetic, not merely that they can be. The probe only creates a socket and
+# never connects, so it needs no network connectivity.
+ADVERSARIAL_WORK=$(mktemp -d)
+mkdir -p "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0"
+cp -rf "${MY_DIR}/netguard/adversarial"/* "${ADVERSARIAL_WORK}/work-dir/adversarial-1.0/adversarial-1.0/"
+RESULT_FILE="${ADVERSARIAL_WORK}/adversarial-result.txt"
+# Sanity control: unwrapped, the same socket call must succeed.
+if ! /src/venv/bin/python -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_STREAM)"; then
+	echo "sanity control failed: AF_INET sockets unavailable without isolation"
+	exit 1
 fi
+if ! (cd "${ADVERSARIAL_WORK}" && HOME="${ADVERSARIAL_WORK}" \
+	NETGUARD_ADVERSARIAL_RESULT="${RESULT_FILE}" \
+	/src/venv/bin/fromager --network-isolation \
+	--work-dir "${ADVERSARIAL_WORK}/work-dir" \
+	step build-wheel adversarial 1.0 >/dev/null); then
+	echo "adversarial wheel build failed"
+	exit 1
+fi
+if [ "$(cat "${RESULT_FILE}" 2>/dev/null)" != "DENIED_EAFNOSUPPORT" ]; then
+	echo "adversarial build was not network-isolated:"
+	cat "${RESULT_FILE}" 2>/dev/null
+	exit 1
+fi
+echo "OK: adversarial build backend could not create a network socket"
 
 # final report
 echo "run_tests successful!"
