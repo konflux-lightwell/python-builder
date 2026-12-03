@@ -1,4 +1,4 @@
-ARG BUILDER_IMAGE=quay.io/redhat-user-workloads/lightwell-catalog-tenant/python-builder/python-builder:on-pr-ade341ba5a0f6215685e069a5ea8185340785437@sha256:c2b9ab14189884517f307e006dd7b2cd64096aa05df45dda7d121f3e31d6a776
+ARG BUILDER_IMAGE=quay.io/redhat-user-workloads/lightwell-catalog-tenant/python-builder/python-builder:on-pr-27ac967884d891a135b1e966db34b10818f4a54f@sha256:b4fc8dc44c3f2dcbb8069fe1ff0d5fcbe3307d82fe672f580caa83764bf69c05
 
 FROM quay.io/konflux-ci/oras:latest@sha256:1beeecce012c99794568f74265c065839f9703d28306a8430b667f639343a98b AS oras-bin
 FROM ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d AS cosign-bin
