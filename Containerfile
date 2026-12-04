@@ -211,7 +211,7 @@ RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
 
 
 FROM build_base AS build_rust
-COPY build_scripts/build-rust.sh /opt/_internal/build_scripts/
+COPY build_scripts/build-rust.sh build_scripts/rust-pin-check.sh /opt/_internal/build_scripts/
 # The unversioned .../rustup/dist path always serves the newest rustup, so the
 # version is pinned in the URL. Per-arch rustup-init sha256 digests live in
 # build-rust.sh (matched to this RUSTUP_VERSION).

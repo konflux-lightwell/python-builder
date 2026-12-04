@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -296,44 +297,62 @@ def check_builder() -> None:
 
 
 def check_rust_toolchain_pin_ignored() -> None:
-    """Verify a rust-toolchain.toml in the working tree cannot swap the toolchain.
+    """Verify how the cargo and rustc wrappers treat a rust-toolchain.toml pin.
 
     Wheel builds run with network isolation, so rustup must never try to install a
-    toolchain that a crate pins. The cargo and rustc wrappers select the image
-    toolchain explicitly, which has to beat a pin to a version that is not
-    installed.
+    toolchain that a crate pins. The wrappers select the image toolchain explicitly,
+    so a pin that is the same as or older than the image must not change what cargo
+    and rustc report. Rust is backward compatible, so a pin newer than the image (or
+    one that cannot be compared, such as nightly) must fail the build instead.
 
     Raises:
-        RuntimeError: A pinned toolchain changes what cargo or rustc report.
+        RuntimeError: A pin is honoured, or a newer or incomparable pin is accepted.
     """
     for tool in ("cargo", "rustc"):
-        baseline = subprocess.run(
-            [tool, "--version"],
-            check=True,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            cwd="/",
-            timeout=60,
-        ).stdout
-        with tempfile.TemporaryDirectory() as workdir:
-            pin = Path(workdir, "rust-toolchain.toml")
-            pin.write_text('[toolchain]\nchannel = "1.0.0"\n', encoding="utf-8")
-            pinned = subprocess.run(
-                [tool, "--version"],
-                check=False,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd=workdir,
-                timeout=60,
-            )
-        if pinned.returncode != 0 or pinned.stdout != baseline:
-            raise RuntimeError(
-                f"{tool} honoured a rust-toolchain.toml pin instead of the image toolchain\n"
-                f"image: {baseline.strip()}\npinned: {pinned.stdout.strip()}"
-            )
-    print("OK: rust-toolchain.toml pins do not override the image toolchain", flush=True)
+        baseline = _run_in(tool, "/").stdout
+        match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", baseline)
+        if match is None:
+            raise RuntimeError(f"Cannot read the image Rust version from: {baseline.strip()}")
+        major, minor, patch = (int(part) for part in match.groups())
+        accepted = ("1.0.0", f"{major}.{minor}.{patch}", f"{major}.{minor}", "stable")
+        refused = (f"{major}.{minor}.{patch + 1}", f"{major}.{minor + 1}.0", "nightly", "beta")
+        for channel in accepted:
+            pinned = _run_pinned(tool, channel)
+            if pinned.returncode != 0 or pinned.stdout != baseline:
+                raise RuntimeError(
+                    f"{tool} did not use the image toolchain for a pin of {channel}\n"
+                    f"image: {baseline.strip()}\npinned: {pinned.stdout.strip()}"
+                )
+        for channel in refused:
+            pinned = _run_pinned(tool, channel)
+            if pinned.returncode == 0 or "rust-pin-check" not in pinned.stdout:
+                raise RuntimeError(
+                    f"{tool} accepted a pin of {channel}, which is newer than the image "
+                    f"toolchain or cannot be compared\n{pinned.stdout.strip()}"
+                )
+    print("OK: rust-toolchain.toml pins: older or equal use the image, newer fail", flush=True)
+
+
+def _run_pinned(tool: str, channel: str) -> subprocess.CompletedProcess[str]:
+    """Run `<tool> --version` in a temporary directory pinned to a toolchain channel."""
+    with tempfile.TemporaryDirectory() as workdir:
+        Path(workdir, "rust-toolchain.toml").write_text(
+            f'[toolchain]\nchannel = "{channel}"\n', encoding="utf-8"
+        )
+        return _run_in(tool, workdir)
+
+
+def _run_in(tool: str, cwd: str) -> subprocess.CompletedProcess[str]:
+    """Run `<tool> --version` in a directory, capturing output without raising."""
+    return subprocess.run(
+        [tool, "--version"],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        cwd=cwd,
+        timeout=60,
+    )
 
 
 def check_fromager_plugins() -> None:
