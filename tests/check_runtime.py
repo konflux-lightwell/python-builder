@@ -278,6 +278,8 @@ def check_builder() -> None:
     for command, options in probes:
         run(command, options)
 
+    check_rust_toolchain_pin_ignored()
+
     overrides = Path("/usr/local/share/fromager/overrides")
     if not (overrides / "settings.yaml").is_file() or not (overrides / "patches").is_dir():
         raise RuntimeError("Fromager settings or patches are missing")
@@ -291,6 +293,47 @@ def check_builder() -> None:
             "plugins",
         ]
     )
+
+
+def check_rust_toolchain_pin_ignored() -> None:
+    """Verify a rust-toolchain.toml in the working tree cannot swap the toolchain.
+
+    Wheel builds run with network isolation, so rustup must never try to install a
+    toolchain that a crate pins. The cargo and rustc wrappers select the image
+    toolchain explicitly, which has to beat a pin to a version that is not
+    installed.
+
+    Raises:
+        RuntimeError: A pinned toolchain changes what cargo or rustc report.
+    """
+    for tool in ("cargo", "rustc"):
+        baseline = subprocess.run(
+            [tool, "--version"],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd="/",
+            timeout=60,
+        ).stdout
+        with tempfile.TemporaryDirectory() as workdir:
+            pin = Path(workdir, "rust-toolchain.toml")
+            pin.write_text('[toolchain]\nchannel = "1.0.0"\n', encoding="utf-8")
+            pinned = subprocess.run(
+                [tool, "--version"],
+                check=False,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=workdir,
+                timeout=60,
+            )
+        if pinned.returncode != 0 or pinned.stdout != baseline:
+            raise RuntimeError(
+                f"{tool} honoured a rust-toolchain.toml pin instead of the image toolchain\n"
+                f"image: {baseline.strip()}\npinned: {pinned.stdout.strip()}"
+            )
+    print("OK: rust-toolchain.toml pins do not override the image toolchain", flush=True)
 
 
 def check_fromager_plugins() -> None:
