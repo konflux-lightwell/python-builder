@@ -84,12 +84,30 @@ chmod g+w /manylinux-rootfs"${PREFIX}"/rustup \
           /manylinux-rootfs"${PREFIX}"/rustup/{tmp,downloads,toolchains,update-hashes}
 chmod g+w /manylinux-rootfs"${PREFIX}"/rustup/settings.toml
 
+# Pin the toolchain used by the cargo and rustc wrappers to the one installed
+# above. A crate or build backend that ships a rust-toolchain.toml (for example
+# uv_build, whose sdist pins its own channel) would otherwise make rustup try to
+# download and install that exact version at build time. Builds run with network
+# isolation, so that download cannot succeed, and it would not be hermetic anyway.
+# RUSTUP_TOOLCHAIN takes precedence over rust-toolchain.toml, so rustup uses the
+# image toolchain instead. A caller can still set RUSTUP_TOOLCHAIN (or use cargo
+# +<toolchain>) to select another toolchain that is already installed. The rustup
+# wrapper is left alone so "rustup toolchain ..." management commands keep working.
+#
+# Rust is backward compatible, so using the image toolchain for an older pin is
+# fine. A pin newer than the image is not, so rust-pin-check.sh makes the wrappers
+# fail instead of silently building with an older compiler than the crate asks for.
 # Create wrapper scripts that set environment variables
-mkdir -p /manylinux-rootfs/usr/local/bin
+mkdir -p /manylinux-rootfs/usr/local/bin /manylinux-rootfs/usr/local/libexec
+install -m 0755 "${MY_DIR}/rust-pin-check.sh" /manylinux-rootfs/usr/local/libexec/lightwell-rust-pin-check
 cat > /manylinux-rootfs/usr/local/bin/rustc <<EOF
 #!/bin/bash
 export RUSTUP_HOME="${PREFIX}/rustup"
 export CARGO_HOME="${PREFIX}/cargo"
+if [ -z "\${RUSTUP_TOOLCHAIN:-}" ]; then
+    /usr/local/libexec/lightwell-rust-pin-check "${RUST_VERSION}" || exit 1
+fi
+export RUSTUP_TOOLCHAIN="\${RUSTUP_TOOLCHAIN:-${RUST_VERSION}}"
 exec "${PREFIX}/cargo/bin/rustc" "\$@"
 EOF
 chmod +x /manylinux-rootfs/usr/local/bin/rustc
@@ -98,6 +116,10 @@ cat > /manylinux-rootfs/usr/local/bin/cargo <<EOF
 #!/bin/bash
 export RUSTUP_HOME="${PREFIX}/rustup"
 export CARGO_HOME="${PREFIX}/cargo"
+if [ -z "\${RUSTUP_TOOLCHAIN:-}" ]; then
+    /usr/local/libexec/lightwell-rust-pin-check "${RUST_VERSION}" || exit 1
+fi
+export RUSTUP_TOOLCHAIN="\${RUSTUP_TOOLCHAIN:-${RUST_VERSION}}"
 exec "${PREFIX}/cargo/bin/cargo" "\$@"
 EOF
 chmod +x /manylinux-rootfs/usr/local/bin/cargo
