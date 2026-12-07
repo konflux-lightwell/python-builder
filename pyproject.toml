@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11.4"
 license = "Apache-2.0"
 authors = [{name = "Red Hat Lightwell"}]
-dependencies = ["packaging>=24.2", "PyYAML>=6.0.2"]
+dependencies = ["packaging>=24.2", "PyYAML>=6.0.2", "pulp-cli>=0.38.0"]
 
 [project.urls]
 Repository = "https://github.com/konflux-lightwell/python-builder"
@@ -19,6 +19,7 @@ Repository = "https://github.com/konflux-lightwell/python-builder"
 lightwell-source-to-sdist = "lightwell_python.cli:source_to_sdist"
 lightwell-build-wheels = "lightwell_python.cli:build_wheels"
 lightwell-build-sdist = "lightwell_python.cli:build_sdist"
+lightwell-upload-py-pulp = "lightwell_python.cli:upload_py_pulp"
 
 [dependency-groups]
 dev = ["pytest>=8.3", "pytest-cov>=6", "ruff>=0.11", "mypy>=1.15", "types-PyYAML>=6"]

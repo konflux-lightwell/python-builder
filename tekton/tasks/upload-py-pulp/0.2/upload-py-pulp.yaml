@@ -1,0 +1,136 @@
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: upload-py-pulp
+  annotations:
+    tekton.dev/pipelines.minVersion: 1.0.0
+    tekton.dev/tags: python, pulp, upload, attestation, lightwell, konflux
+  labels:
+    app.kubernetes.io/version: '0.2'
+spec:
+  description: >-
+    Restore signed Python distributions and their attestations with build-trusted-artifacts, then run
+    lightwell-upload-py-pulp to publish them to a Pulp Python repository. A filename already in Pulp is
+    skipped only when its SHA-256 matches; different content under the same filename fails the task
+    (or replaces the existing content when ON_CONTENT_MISMATCH is replace), and every upload is verified
+    against the local digest.
+
+  params:
+    - name: SOURCE_ARTIFACT
+      description: >-
+        Trusted Artifact URI containing the signed wheels, sdists and their .attestation files.
+      type: string
+    - name: FILES_DIR
+      description: Relative path within /var/workdir where the distributions are located.
+      type: string
+      default: files
+    - name: PULP_BASE_URL
+      description: Base URL of the Pulp server (https).
+      type: string
+    - name: PULP_API_ROOT
+      description: API root path of the Pulp server.
+      type: string
+      default: /api/
+    - name: PULP_DOMAIN
+      description: Pulp domain to operate in.
+      type: string
+    - name: PULP_REPOSITORY
+      description: Name of the Pulp Python repository to upload to.
+      type: string
+    - name: PULP_DISTRIBUTION_BASE_PATH
+      description: Optional distribution base path whose index URL is reported. Empty reports all.
+      type: string
+      default: ''
+    - name: ON_CONTENT_MISMATCH
+      description: >-
+        Behavior when a filename already exists in the repository with different content. fail
+        (default) fails the task; replace removes the existing content and uploads the new file.
+        Use replace only for staging/landing repositories; published filenames are immutable.
+      type: string
+      default: fail
+    - name: SERVICE_ACCOUNT_SECRET_NAME
+      description: Secret with username and password files for the Pulp service account.
+      type: string
+      default: rhtl-pulp-credentials-secret
+    - name: caTrustConfigMapName
+      description: Name of the ConfigMap to read CA bundle data from.
+      type: string
+      default: trusted-ca
+    - name: caTrustConfigMapKey
+      description: Key in ConfigMap for CA bundle.
+      type: string
+      default: ca-bundle.crt
+    - name: PYTHON_BUILDER_IMAGE
+      type: string
+      description: >-
+        Digest-pinned execution image containing lightwell-python and pulp-cli.
+        See tekton/tasks/README.md.
+
+  volumes:
+    - name: service-account-secret
+      secret:
+        secretName: $(params.SERVICE_ACCOUNT_SECRET_NAME)
+    - name: trusted-ca
+      configMap:
+        items:
+          - key: $(params.caTrustConfigMapKey)
+            path: ca-bundle.crt
+        name: $(params.caTrustConfigMapName)
+        optional: true
+    - name: workdir
+      emptyDir: {}
+
+  stepTemplate:
+    env:
+      - name: HOME
+        value: /tekton/home
+    securityContext:
+      runAsUser: 1001
+    volumeMounts:
+      - name: workdir
+        mountPath: /var/workdir
+    computeResources:
+      limits:
+        cpu: 500m
+        memory: 512Mi
+      requests:
+        cpu: 100m
+        memory: 256Mi
+
+  steps:
+    - name: use-source-artifact
+      image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:2712c8a6453fc9db5fc4c2d9d952554a4eea46d2fdba47a272b79fa07f8c8c40
+      args:
+        - use
+        - $(params.SOURCE_ARTIFACT)=/var/workdir
+      volumeMounts:
+        - mountPath: /etc/pki/tls/certs/ca-custom-bundle.crt
+          name: trusted-ca
+          readOnly: true
+          subPath: ca-bundle.crt
+
+    - name: upload-py-pulp
+      image: $(params.PYTHON_BUILDER_IMAGE)
+      workingDir: /var/workdir
+      command:
+        - lightwell-upload-py-pulp
+      args:
+        - --workdir=/var/workdir/.upload-scratch
+        - --results-dir=/tekton/results
+        - --ca-bundle=/mnt/trusted-ca/ca-bundle.crt
+        - --files-dir=/var/workdir/$(params.FILES_DIR)
+        - --pulp-base-url=$(params.PULP_BASE_URL)
+        - --pulp-api-root=$(params.PULP_API_ROOT)
+        - --pulp-domain=$(params.PULP_DOMAIN)
+        - --pulp-repository=$(params.PULP_REPOSITORY)
+        - --pulp-distribution-base-path=$(params.PULP_DISTRIBUTION_BASE_PATH)
+        - --pulp-secret=/etc/service-account-secret
+        - --on-content-mismatch=$(params.ON_CONTENT_MISMATCH)
+      volumeMounts:
+        - name: service-account-secret
+          mountPath: /etc/service-account-secret
+          readOnly: true
+        - name: trusted-ca
+          mountPath: /mnt/trusted-ca
+          readOnly: true

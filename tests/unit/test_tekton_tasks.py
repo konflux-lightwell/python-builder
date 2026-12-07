@@ -75,8 +75,10 @@ def render(value, values):
 
 def test_task_catalog_is_complete():
     paths = list(TASKS_ROOT.glob("*/*/*.yaml"))
-    assert {path.stem for path in paths} == set(TASK_COMMANDS)
-    assert len(paths) == len(TASK_COMMANDS)
+    # upload-py-pulp has no package/version contract; test_upload.py covers it.
+    expected = {*TASK_COMMANDS, "upload-py-pulp"}
+    assert {path.stem for path in paths} == expected
+    assert len(paths) == len(expected)
 
 
 def test_task_structure_and_variable_references(task):

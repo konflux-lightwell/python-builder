@@ -8,6 +8,7 @@ Version 0.2 runs one Python entrypoint per task, with separate trusted-artifact
 | [Source preparation](source-to-sdist/0.2/source-to-sdist.yaml) | `source-to-sdist` | `lightwell-source-to-sdist` |
 | [Wheel build](python-fromager-build-wheels/0.2/python-fromager-build-wheels.yaml) | `python-fromager-build-wheels` | `lightwell-build-wheels` |
 | [Sdist normalization](python-fromager-build-sdist/0.2/python-fromager-build-sdist.yaml) | `fromager-build-sdist` | `lightwell-build-sdist` |
+| [Pulp upload](upload-py-pulp/0.2/upload-py-pulp.yaml) | `upload-py-pulp` | `lightwell-upload-py-pulp` |
 
 The sdist resource name intentionally omits `python-`. Build-index attachment is
 maintained in fath-cuan's `tekton/task/attach-build-index`.
@@ -27,6 +28,16 @@ maintained in fath-cuan's `tekton/task/attach-build-index`.
 - Wheels accept `AI_ASSISTED` (`true` or `false`, default `false`) and `AI_MODELS`
   (comma-separated model IDs). When `AI_ASSISTED` is `true`, the attached SBOM gets
   an AI attribution annotation. Other `AI_ASSISTED` values fail the task.
+- `upload-py-pulp` publishes restored wheels/sdists and their `.attestation` files to a
+  Pulp Python repository with `pulp-cli`. It has no package or version input and emits
+  no results. A filename already in the repository is skipped only when its SHA-256
+  matches; different bytes under the same filename fail the task, because a green
+  release must never leave stale content staged. Set `ON_CONTENT_MISMATCH=replace`
+  only for staging/landing repositories, where a rebuild supersedes its predecessor:
+  the existing unit is removed from the repository before the upload. Every upload is
+  re-read from Pulp and must match the local digest. Credentials come from the
+  `SERVICE_ACCOUNT_SECRET_NAME` Secret (`username`/`password`) and reach `pulp-cli`
+  only through a private temporary config file.
 - CA configuration uses `caTrustConfigMapName`/`caTrustConfigMapKey`;
   trusted-artifact storage/expiry uses `ociStorage`/`ociArtifactExpiresAfter`.
 

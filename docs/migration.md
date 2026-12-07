@@ -16,6 +16,7 @@ and stages outputs for `create`. It never handles trusted-artifact URIs.
 | `source-to-sdist` | `SOURCE_ARTIFACT` → `/var/workdir/source-repo-readonly` (`--source-dir`) | `/var/workdir/sdists-repo` (`--sdists-output`) | `SDISTS_ARTIFACT` |
 | `python-fromager-build-wheels` | `SDISTS_ARTIFACT` → `/var/workdir/sdists-repo` (`--sdists-dir`) | `/var/workdir/build-manifest.json` (`--manifest-output`) | `MANIFEST_ARTIFACT` |
 | `fromager-build-sdist` | `SDISTS_ARTIFACT` → `/var/workdir/sdists-repo` (`--sdists-dir`) | Final sdist OCI image and evidence | None |
+| `upload-py-pulp` | `SOURCE_ARTIFACT` → `/var/workdir` (`--files-dir`, default `files`) | Wheels/sdists published to Pulp | None |
 
 The source handoff contains sdists, a build-config snapshot and commit, and backend
 settings as JSON. Source and wheel tasks **must migrate together**: old shell-based
@@ -122,6 +123,13 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   policy derives its set of trusted build-input digests from the build task's
   results, so surfacing the builder image this way lets it recognize the builder as
   a trusted parameter without loosening the policy.
+
+- `upload-py-pulp` replaces plumbing's `pulp-upload` Bash script and fixes its
+  filename-only skip (LWLP-6439). Existing filenames are skipped only on an identical
+  SHA-256; a different digest fails the task by default, or replaces the unit with
+  `ON_CONTENT_MISMATCH=replace`, and every upload is verified against the local digest.
+  It is a per-directory task: it takes no `--package`/`--version`, and has no
+  `create` step or results.
 
 ## Migration sources
 

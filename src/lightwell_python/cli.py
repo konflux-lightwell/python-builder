@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import ssl
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, TypedDict
 
 from lightwell_python.registry import Registry
 from lightwell_python.runtime import BuildType, Package, Runner, TaskError, log_stage
-from lightwell_python.tasks import sdist, source, wheels
+from lightwell_python.tasks import sdist, source, upload, wheels
 
 
 class TaskContext(TypedDict):
@@ -31,7 +32,21 @@ class TaskContext(TypedDict):
     runner: Runner
 
 
-TaskHandler = Callable[[argparse.Namespace, TaskContext], None]
+class UploadContext(TypedDict):
+    """Runtime inputs for tasks that are not tied to a single package.
+
+    Attributes:
+        workdir: Isolated scratch directory retained for diagnosis.
+        results: Absolute directory receiving successful task results.
+        runner: Process adapter configured with timeout and certificate trust.
+    """
+
+    workdir: Path
+    results: Path
+    runner: Runner
+
+
+TaskHandler = Callable[[argparse.Namespace, Any], None]
 
 
 def _option(
@@ -51,15 +66,25 @@ def _option(
     target.add_argument("--" + name, default=value, required=required and value is None, **kwargs)
 
 
-def _common_parser(task: str, handler: TaskHandler) -> argparse.ArgumentParser:
-    """Create shared options and bind the task's argparse dispatch target."""
+def _common_parser(
+    task: str, handler: TaskHandler, *, per_package: bool = True
+) -> argparse.ArgumentParser:
+    """Create shared options and bind the task's argparse dispatch target.
+
+    Args:
+        task: Task name used in the help text.
+        handler: Argparse dispatch target.
+        per_package: Require ``--package``/``--version``. Tasks that act on a
+            directory of already-built artifacts have no single package identity.
+    """
     result = argparse.ArgumentParser(
         description=f"Run Lightwell {task} using locally restored inputs."
     )
-    result.set_defaults(func=handler)
+    result.set_defaults(func=handler, per_package=per_package)
 
-    _option(result, "package", required=True)
-    _option(result, "version", required=True)
+    if per_package:
+        _option(result, "package", required=True)
+        _option(result, "version", required=True)
     _option(result, "workdir", type=Path, default=Path("/var/workdir"))
     _option(result, "results-dir", dest="results", type=Path, default=Path("/tekton/results"))
     _option(result, "ca-bundle", type=Path, default=Path("/mnt/trusted-ca/ca-bundle.crt"))
@@ -135,6 +160,35 @@ def sdist_parser() -> argparse.ArgumentParser:
         default="true",
         help="require fromager network isolation; only 'true' is accepted",
     )
+    return result
+
+
+def upload_parser() -> argparse.ArgumentParser:
+    """Define Pulp upload arguments and select its handler.
+
+    Returns:
+        A parser for the upload-py-pulp entrypoint, including environment defaults.
+    """
+    result = _common_parser("upload-py-pulp", _run_upload, per_package=False)
+    _option(result, "files-dir", type=Path, required=True)
+    _option(result, "pulp-base-url", required=True)
+    _option(result, "pulp-api-root", default="/api/")
+    _option(result, "pulp-domain", required=True)
+    _option(result, "pulp-repository", required=True)
+    _option(result, "pulp-distribution-base-path", default="")
+    _option(result, "pulp-secret", type=Path, default=Path("/etc/service-account-secret"))
+    _option(
+        result,
+        "on-content-mismatch",
+        choices=list(upload.ON_MISMATCH_CHOICES),
+        default="fail",
+        help=(
+            "when a filename exists in Pulp with different content: fail (default) "
+            "or replace the existing content"
+        ),
+    )
+    _option(result, "task-timeout", type=float, default=300)
+    _option(result, "task-poll", type=float, default=5)
     return result
 
 
@@ -226,10 +280,43 @@ def _run_sdist(args: argparse.Namespace, context: TaskContext) -> None:
     )
 
 
+def _run_upload(args: argparse.Namespace, context: UploadContext) -> None:
+    """Resolve Pulp credentials and pass parsed upload inputs to the task."""
+    base_url = args.pulp_base_url.rstrip("/")
+    if not base_url.startswith("https://"):
+        raise TaskError("pulp-base-url must be an https URL")
+    api_root = "/" + args.pulp_api_root.strip("/") + "/"
+    username, password = upload.read_credentials(args.pulp_secret)
+    tls = ssl.create_default_context(
+        cafile=str(args.ca_bundle) if args.ca_bundle.is_file() else None
+    )
+    api = upload.HttpPulpApi(
+        base_url=base_url,
+        query_base=f"{api_root}pulp/{args.pulp_domain}/api/v3/",
+        credentials=upload.basic_auth(username, password),
+        context=tls,
+    )
+    with upload.pulp_cli_config(
+        base_url, api_root, args.pulp_domain, username, password
+    ) as cli_config:
+        upload.run(
+            **context,
+            files_dir=args.files_dir.resolve(),
+            api=api,
+            repository=args.pulp_repository,
+            cli_config=cli_config,
+            distribution_base_path=args.pulp_distribution_base_path,
+            on_mismatch=args.on_content_mismatch,
+            task_timeout=args.task_timeout,
+            task_poll=args.task_poll,
+        )
+
+
 PARSER_FACTORIES: dict[str, Callable[[], argparse.ArgumentParser]] = {
     "source-to-sdist": source_parser,
     "build-wheels": wheels_parser,
     "build-sdist": sdist_parser,
+    "upload-py-pulp": upload_parser,
 }
 
 
@@ -237,7 +324,7 @@ def parser(task: str) -> argparse.ArgumentParser:
     """Select the independent argument definition for a task.
 
     Args:
-        task: One of source-to-sdist, build-wheels, or build-sdist.
+        task: One of source-to-sdist, build-wheels, build-sdist, or upload-py-pulp.
 
     Returns:
         A fresh parser with environment defaults and its bound execution target.
@@ -278,7 +365,6 @@ def execute(task: str, argv: list[str] | None = None) -> int:
             getattr(args, "jobs", None) is not None and args.jobs <= 0
         ):
             raise TaskError("Timeout and jobs must be positive")
-        package = Package(args.package, args.version)
         runner = Runner(timeout=args.command_timeout)
         if args.ca_bundle.is_file():
             for key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO"):
@@ -287,13 +373,20 @@ def execute(task: str, argv: list[str] | None = None) -> int:
         args.workdir.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix=f"{task}-", dir=args.workdir)).resolve()
         logging.getLogger(__name__).info("Task workspace: %s", workdir)
-        context = TaskContext(
-            workdir=workdir,
-            results=args.results.resolve(),
-            package=package,
-            runner=runner,
-        )
-        with log_stage(f"Task {task} for {package.requirement}"):
+        context: TaskContext | UploadContext
+        if args.per_package:
+            package = Package(args.package, args.version)
+            context = TaskContext(
+                workdir=workdir,
+                results=args.results.resolve(),
+                package=package,
+                runner=runner,
+            )
+            subject = package.requirement
+        else:
+            context = UploadContext(workdir=workdir, results=args.results.resolve(), runner=runner)
+            subject = "all staged files"
+        with log_stage(f"Task {task} for {subject}"):
             args.func(args, context)
     except (TaskError, OSError, ValueError) as exc:
         logging.getLogger(__name__).error("%s", exc)
@@ -314,3 +407,8 @@ def build_wheels() -> None:
 def build_sdist() -> None:
     """Run python-fromager-build-sdist from the installed console script."""
     raise SystemExit(execute("build-sdist"))
+
+
+def upload_py_pulp() -> None:
+    """Run upload-py-pulp from the installed console script."""
+    raise SystemExit(execute("upload-py-pulp"))

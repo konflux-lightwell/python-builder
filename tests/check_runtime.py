@@ -21,6 +21,7 @@ CLI_COMMANDS = (
     "lightwell-source-to-sdist",
     "lightwell-build-wheels",
     "lightwell-build-sdist",
+    "lightwell-upload-py-pulp",
 )
 
 
@@ -64,7 +65,7 @@ def main() -> None:
         check_fromager_plugins()
         return
 
-    for distribution in ("lightwell-python", "packaging", "PyYAML"):
+    for distribution in ("lightwell-python", "packaging", "PyYAML", "pulp-cli"):
         print(f"{distribution}=={importlib.metadata.version(distribution)}", flush=True)
 
     for command in CLI_COMMANDS:
@@ -74,6 +75,10 @@ def main() -> None:
         (["git", "--version"], ()),
         (["oras", "push", "--help"], ("--export-manifest", "--registry-config")),
         (["oras", "tag", "--help"], ("--registry-config",)),
+        (
+            ["pulp", "python", "content", "create", "--help"],
+            ("--relative-path", "--file", "--repository", "--attestation"),
+        ),
     )
     for command, options in common_probes:
         run(command, options)
