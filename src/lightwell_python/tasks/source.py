@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from lightwell_python import git_checkout
 from lightwell_python.archives import create_sdist
+from lightwell_python.changelogs import collect_changelogs
 from lightwell_python.config import BuildConfig
 from lightwell_python.runtime import (
     BuildType,
@@ -129,6 +130,9 @@ def run(
         snapshot = staging / "build-configs/packages"
         snapshot.mkdir(parents=True)
         shutil.copyfile(config_path, snapshot / config_path.name)
+        write_json(
+            snapshot.parent / "changelogs.json", collect_changelogs(config_repo / "packages")
+        )
         (snapshot.parent / ".commit").write_text(commit + "\n")
         write_json(staging / "backend-env.json", config.environment(package, version.full))
         write_json(

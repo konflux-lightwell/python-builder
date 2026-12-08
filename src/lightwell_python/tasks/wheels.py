@@ -14,6 +14,7 @@ from lightwell_python.build import (
     run_fromager_checkout,
     sync_sdists,
 )
+from lightwell_python.changelogs import load_changelogs, render_changelogs
 from lightwell_python.config import BuildConfig
 from lightwell_python.manifest import build_manifest
 from lightwell_python.registry import Registry, repository
@@ -128,7 +129,14 @@ def run(
         if environment != expected:
             raise TaskError("Backend environment does not match the build-config snapshot")
         settings = workdir / "fromager-settings"
-        config.render_settings(settings / f"{package.name}.yaml", package, computed)
+        catalog = load_changelogs(sdists / "build-configs/changelogs.json")
+        render_changelogs(catalog, settings)
+        config.render_settings(
+            settings / f"{package.name}.yaml",
+            package,
+            computed,
+            changelog=catalog.get(package.name),
+        )
         constraints_file = config.render_constraints(workdir / "fromager-constraints.txt")
 
     output = workdir / "output"

@@ -128,6 +128,65 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
     assert not (work / "source" / ".git").exists()
 
 
+def test_source_snapshots_dependency_changelogs_from_pinned_revision(
+    tmp_path, git_repo, config_repo, package_config
+):
+    """The handoff keeps dependency history from the requested config commit."""
+    dependency = dict(
+        package_config,
+        package="certifi",
+        canonical_name="certifi",
+        lightwell_builds_repo="pypi.org-certifi",
+        versions=["2026.11.20"],
+        version_configs={
+            ">=0": {
+                "fromager_settings": {
+                    "changelog": {"2026.11.20": ["Initial Lightwell validated build"]}
+                }
+            }
+        },
+    )
+    path = config_repo / "packages/certifi.json"
+    write_json(path, dependency)
+    subprocess.run(["git", "-C", str(config_repo), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(config_repo), "commit", "-s", "-qm", "test: add dependency history"],
+        check=True,
+    )
+    pinned = subprocess.run(
+        ["git", "-C", str(config_repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    dependency["version_configs"][">=0"]["fromager_settings"]["changelog"]["2026.11.20"].append(
+        "Later rebuild"
+    )
+    write_json(path, dependency)
+    subprocess.run(
+        ["git", "-C", str(config_repo), "commit", "-s", "-aqm", "test: advance dependency history"],
+        check=True,
+    )
+    work = tmp_path / "task"
+    work.mkdir()
+    source.run(
+        workdir=work,
+        results=tmp_path / "results",
+        package=Package("demo", "1.0"),
+        build_type=BuildType.VALIDATED,
+        source_dir=git_repo[0],
+        sdists_output=tmp_path / "handoff",
+        config_url=str(config_repo),
+        config_revision=pinned,
+        runner=Runner(),
+    )
+    assert read_json(tmp_path / "handoff/build-configs/changelogs.json") == {
+        "certifi": {"2026.11.20": ["Initial Lightwell validated build"]}
+    }
+    assert (tmp_path / "handoff/build-configs/.commit").read_text().strip() == pinned
+    assert not (tmp_path / "handoff/build-configs/packages/certifi.json").exists()
+
+
 def test_config_clone_credentials_not_in_arguments(tmp_path):
     secret = tmp_path / "secret"
     secret.mkdir()

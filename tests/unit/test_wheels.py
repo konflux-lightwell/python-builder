@@ -1134,6 +1134,60 @@ def test_wheels_run_omits_constraints_file_when_config_has_none(tmp_path, wheel_
         assert "--constraints-file" not in args
 
 
+@pytest.mark.parametrize("checkout", [False, True])
+def test_wheels_share_dependency_histories_with_every_fromager_command(
+    tmp_path, wheel_input, checkout_input, make_wheel, checkout
+):
+    """Every build phase receives the catalog while the primary keeps one entry."""
+    import yaml
+
+    restored = checkout_input if checkout else wheel_input
+    catalog = {
+        "certifi": {"2026.11.20": ["Initial Lightwell validated build"]},
+        "demo": {"1.0": ["Persisted primary build"]},
+    }
+    path = restored / "build-configs/changelogs.json"
+    write_json(path, catalog)
+    before = path.read_bytes()
+    if checkout:
+
+        def build(args, kwargs):
+            if "step" in args and args[args.index("step") + 1] == "build-wheel":
+                make_wheel(kwargs["cwd"] / "wheels-repo/downloads")
+
+        runner = FakeRunner(build)
+    else:
+        runner = wheel_builder(make_wheel)
+    _run_wheels_with_runner(tmp_path, restored, runner)
+    commands = [args for args, _ in runner.calls if args[0] == "fromager"]
+    assert len(commands) == (3 if checkout else 2)
+    for args in commands:
+        directory = Path(args[args.index("--settings-dir") + 1])
+        assert yaml.safe_load((directory / "certifi.yaml").read_text()) == {
+            "changelog": catalog["certifi"]
+        }
+        primary = yaml.safe_load((directory / "demo.yaml").read_text())
+        assert primary["changelog"] == catalog["demo"]
+        assert primary["purl"]["version"] == "1.0+rhlw.1"
+    assert path.read_bytes() == before
+
+
+def test_conflicting_primary_and_shared_histories_fail_before_build(
+    tmp_path, wheel_input, make_wheel
+):
+    """Disagreement in the handoff cannot silently assign another build number."""
+    path = wheel_input / "build-configs/packages/demo.json"
+    config = json.loads(path.read_text())
+    config["version_configs"] = {">=0": {"fromager_settings": {"changelog": {"1.0": ["primary"]}}}}
+    write_json(path, config)
+    write_json(wheel_input / "build-configs/changelogs.json", {"demo": {"1.0": ["different"]}})
+    runner = wheel_builder(make_wheel)
+    with pytest.raises(TaskError, match="Conflicting changelog"):
+        _run_wheels_with_runner(tmp_path, wheel_input, runner)
+    assert not runner.calls
+    assert not (tmp_path / "manifest-output.json").exists()
+
+
 def attached_sbom(registry: FakeRegistry) -> bytes:
     """Return the bytes of the SBOM file the registry was asked to attach.
 

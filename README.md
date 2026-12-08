@@ -19,6 +19,7 @@ Build-index generation and attachment belong to **fath-cuan**.
 - [Tekton tasks and credentials](tekton/tasks/README.md)
 - [Handoffs and migration compatibility](docs/migration.md)
 - [Package reversioning](docs/reversioning.md)
+- [Wheel build changelogs](docs/changelogs.md)
 
 ## Development
 

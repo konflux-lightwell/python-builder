@@ -13,6 +13,7 @@ import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
 
+from lightwell_python.changelogs import Changelog, merge_changelogs, version_history
 from lightwell_python.config_validation import validate_file
 from lightwell_python.runtime import Package, TaskError, read_json
 
@@ -106,11 +107,19 @@ class BuildConfig:
         """
         return {key: expand(value, package, computed) for key, value in self.env.items()}
 
-    def render_settings(self, path: Path, package: Package, computed: str) -> None:
+    def render_settings(
+        self,
+        path: Path,
+        package: Package,
+        computed: str,
+        *,
+        changelog: Changelog | None = None,
+    ) -> None:
         """Write per-package Fromager YAML for this build.
 
-        PURL metadata records both upstream and computed versions. A changelog entry
-        forces a rebuild. The download_source destination filename is pinned to the
+        PURL metadata records both upstream and computed versions. Explicit histories
+        are preserved; an unconfigured primary retains the legacy one-entry cache bump.
+        The download_source destination filename is pinned to the
         name create_sdist() already writes into the pre-placed sdist cache, so Fromager
         finds our version-rewritten archive instead of deriving a cache filename from
         the upstream index URL's extension (which may not be .tar.gz, e.g. zip-sdist
@@ -121,29 +130,27 @@ class BuildConfig:
             path: YAML destination; missing parent directories are created.
             package: Primary distribution and its upstream version.
             computed: Expected version of the built wheel.
+            changelog: Shared history for all configured versions of this primary.
 
         Raises:
             TaskError: PURL/changelog/download_source settings have incompatible types.
         """
         settings = copy.deepcopy(self.settings)
         purl = settings.setdefault("purl", {})
-        changelog = settings.setdefault("changelog", {})
+        history = merge_changelogs(settings.get("changelog", {}), changelog or {})
+        settings["changelog"] = history
         download_source = settings.setdefault("download_source", {})
-        if (
-            not isinstance(purl, dict)
-            or not isinstance(changelog, dict)
-            or not isinstance(download_source, dict)
-        ):
+        if not isinstance(purl, dict) or not isinstance(download_source, dict):
             raise TaskError(
                 "Fromager purl, changelog, and download_source settings must be mappings"
             )
         purl.update(
             version=computed, upstream=f"pkg:pypi/{package.name}@{quote(package.version, safe='')}"
         )
-        entries = changelog.setdefault(package.version, [])
-        if not isinstance(entries, list):
-            raise TaskError("Fromager changelog entries must be lists")
-        entries.append(f"Lightwell build for {package.requirement}")
+        if version_history(history, package.version) is None:
+            history[Version(package.version).public] = [
+                f"Lightwell build for {package.requirement}"
+            ]
         download_source.setdefault(
             "destination_filename", "${canonicalized_name}-${version}.tar.gz"
         )
