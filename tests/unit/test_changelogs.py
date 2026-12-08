@@ -141,7 +141,10 @@ def test_rendered_dependency_settings_contain_only_changelog(tmp_path):
 
 
 @pytest.mark.parametrize("history", [[], ["initial"], ["initial", "rebuild"]])
-def test_primary_keeps_explicit_history_without_runtime_append(tmp_path, package_config, history):
+def test_primary_keeps_explicit_history_without_runtime_append(
+    tmp_path, package_config, history, caplog
+):
+    caplog.set_level("INFO")
     package_config["version_configs"] = {
         ">=0": {"fromager_settings": {"changelog": {"1.0.0": history}}}
     }
@@ -151,6 +154,8 @@ def test_primary_keeps_explicit_history_without_runtime_append(tmp_path, package
     settings = yaml.safe_load((tmp_path / "settings/demo.yaml").read_text())
     assert settings["changelog"] == {"1.0.0": history}
     assert config.settings["changelog"] == {"1.0.0": history}
+    assert "Using the primary package's configured changelog" in caplog.messages
+    assert "No stored primary changelog; adding the initial build entry" not in caplog.messages
 
 
 def test_primary_merges_shared_history_and_retains_source_settings(tmp_path, package_config):
@@ -168,10 +173,14 @@ def test_primary_merges_shared_history_and_retains_source_settings(tmp_path, pac
     assert "destination_filename" in settings["download_source"]
 
 
-def test_primary_without_persisted_history_keeps_legacy_cache_bump(tmp_path, package_config):
+def test_primary_without_persisted_history_keeps_legacy_cache_bump(
+    tmp_path, package_config, caplog
+):
+    caplog.set_level("INFO")
     write_json(tmp_path / "demo.json", package_config)
     config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
     config.render_settings(tmp_path / "demo.yaml", Package("demo", "1.0"), "1.0")
     assert yaml.safe_load((tmp_path / "demo.yaml").read_text())["changelog"] == {
         "1.0": ["Lightwell build for demo==1.0"]
     }
+    assert "No stored primary changelog; adding the initial build entry" in caplog.messages

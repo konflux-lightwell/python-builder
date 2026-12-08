@@ -121,6 +121,7 @@ def run(
         copy_input_tree(sdists_dir, sdists)
 
     with log_stage("Validate configuration snapshot and render Fromager settings"):
+        LOG.info("Preparing Fromager settings for %s", package.requirement)
         config = BuildConfig.load(
             sdists / "build-configs/packages" / f"{package.name}.json", package
         )
@@ -129,7 +130,16 @@ def run(
         if environment != expected:
             raise TaskError("Backend environment does not match the build-config snapshot")
         settings = workdir / "fromager-settings"
-        catalog = load_changelogs(sdists / "build-configs/changelogs.json")
+        catalog_path = sdists / "build-configs/changelogs.json"
+        catalog = load_changelogs(catalog_path)
+        if catalog_path.exists():
+            LOG.info(
+                "Loaded shared histories: %d packages, %d versions",
+                len(catalog),
+                sum(len(history) for history in catalog.values()),
+            )
+        else:
+            LOG.info("No shared changelog catalog found; using primary settings only")
         render_changelogs(catalog, settings)
         config.render_settings(
             settings / f"{package.name}.yaml",
@@ -138,6 +148,7 @@ def run(
             changelog=catalog.get(package.name),
         )
         constraints_file = config.render_constraints(workdir / "fromager-constraints.txt")
+        LOG.info("Fromager settings ready")
 
     output = workdir / "output"
     with backend_environment(runner.environment | environment, pulp_secret) as env:

@@ -130,8 +130,13 @@ def run(
         snapshot = staging / "build-configs/packages"
         snapshot.mkdir(parents=True)
         shutil.copyfile(config_path, snapshot / config_path.name)
-        write_json(
-            snapshot.parent / "changelogs.json", collect_changelogs(config_repo / "packages")
+        LOG.info("Collecting configured wheel build histories")
+        catalog = collect_changelogs(config_repo / "packages")
+        write_json(snapshot.parent / "changelogs.json", catalog)
+        LOG.info(
+            "Collected build histories: %d packages, %d versions",
+            len(catalog),
+            sum(len(history) for history in catalog.values()),
         )
         (snapshot.parent / ".commit").write_text(commit + "\n")
         write_json(staging / "backend-env.json", config.environment(package, version.full))

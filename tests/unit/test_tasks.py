@@ -129,9 +129,10 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
 
 
 def test_source_snapshots_dependency_changelogs_from_pinned_revision(
-    tmp_path, git_repo, config_repo, package_config
+    tmp_path, git_repo, config_repo, package_config, caplog
 ):
     """The handoff keeps dependency history from the requested config commit."""
+    caplog.set_level("INFO")
     dependency = dict(
         package_config,
         package="certifi",
@@ -185,6 +186,9 @@ def test_source_snapshots_dependency_changelogs_from_pinned_revision(
     }
     assert (tmp_path / "handoff/build-configs/.commit").read_text().strip() == pinned
     assert not (tmp_path / "handoff/build-configs/packages/certifi.json").exists()
+    assert "Collecting configured wheel build histories" in caplog.messages
+    assert "Collected build histories: 1 packages, 1 versions" in caplog.messages
+    assert "Initial Lightwell validated build" not in caplog.text
 
 
 def test_config_clone_credentials_not_in_arguments(tmp_path):

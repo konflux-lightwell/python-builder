@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,8 @@ from packaging.version import Version
 from lightwell_python.changelogs import Changelog, merge_changelogs, version_history
 from lightwell_python.config_validation import validate_file
 from lightwell_python.runtime import Package, TaskError, read_json
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -148,9 +151,12 @@ class BuildConfig:
             version=computed, upstream=f"pkg:pypi/{package.name}@{quote(package.version, safe='')}"
         )
         if version_history(history, package.version) is None:
+            LOG.info("No stored primary changelog; adding the initial build entry")
             history[Version(package.version).public] = [
                 f"Lightwell build for {package.requirement}"
             ]
+        else:
+            LOG.info("Using the primary package's configured changelog")
         download_source.setdefault(
             "destination_filename", "${canonicalized_name}-${version}.tar.gz"
         )
