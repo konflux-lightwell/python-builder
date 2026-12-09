@@ -16,6 +16,7 @@ def package_config():
         "upstream_registry": "pypi.org",
         "lightwell_builds_repo": "pypi.org-demo",
         "versions": ["1.0"],
+        "version_configs": {">=0": {"changelog": ["Initial Lightwell validated build"]}},
     }
 
 

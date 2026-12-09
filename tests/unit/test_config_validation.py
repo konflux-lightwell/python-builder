@@ -18,10 +18,12 @@ def baseline() -> dict:
         "versions": ["12.3.0"],
         "version_configs": {
             "<12.3.0": {
+                "changelog": ["Initial Lightwell validated build"],
                 "fromager_settings": {},
                 "tests": {"dependencies": ["pytest"], "commands": ["pytest"]},
             },
             ">=12.3.0": {
+                "changelog": ["Initial Lightwell validated build"],
                 "fromager_settings": {"env": {"MAX_CONCURRENCY": "4"}},
             },
         },
@@ -108,11 +110,11 @@ def test_missing_required_top_level(tmp_path, field):
     assert has(errors, f"Missing required field: '{field}'")
 
 
-def test_valid_versions_only(tmp_path):
+def test_versions_require_ranges(tmp_path):
     config = baseline()
     del config["version_configs"]
     config["versions"] = ["1.0.0", "1.1.0"]
-    assert run(tmp_path, config) == []
+    assert has(run(tmp_path, config), "Missing required field: 'version_configs'")
 
 
 def test_valid_versions_and_version_configs(tmp_path):
@@ -197,11 +199,11 @@ def test_version_configs_not_object(tmp_path):
     assert has(errors, "'version_configs' must be an object, got list")
 
 
-def test_version_configs_empty_accepted(tmp_path):
+def test_empty_ranges_leave_versions_uncovered(tmp_path):
     config = baseline()
     config["version_configs"] = {}
     errors = run(tmp_path, config)
-    assert errors == []
+    assert has(errors, "does not match any entry")
 
 
 def test_bare_version_key_accepted(tmp_path):
@@ -212,7 +214,9 @@ def test_bare_version_key_accepted(tmp_path):
         "upstream_registry": "pypi.org",
         "lightwell_builds_repo": "pypi.org-ntplib",
         "versions": ["0.4.0"],
-        "version_configs": {"0.4.0": {"fromager_settings": {}}},
+        "version_configs": {
+            "0.4.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}}
+        },
     }
     assert run(tmp_path, config) == []
 
@@ -228,18 +232,18 @@ def test_duplicate_specifier_keys(tmp_path):
     # '0.4.0' and '==0.4.0' resolve to the same specifier.
     config = baseline()
     config["version_configs"] = {
-        "0.4.0": {"fromager_settings": {}},
-        "==0.4.0": {"fromager_settings": {}},
+        "0.4.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
+        "==0.4.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
     }
     errors = run(tmp_path, config)
     assert has(errors, "duplicate specifier")
 
 
-def test_config_body_all_fields_optional(tmp_path):
+def test_config_body_requires_changelog(tmp_path):
     # An empty config body is valid: both fromager_settings and tests are optional.
     config = baseline()
     config["version_configs"]["<12.3.0"] = {}
-    assert run(tmp_path, config) == []
+    assert has(run(tmp_path, config), "missing required field 'changelog'")
 
 
 def test_config_fromager_settings_wrong_type(tmp_path):
@@ -330,7 +334,9 @@ def test_build_constraints_invalid_requirement(tmp_path):
 def test_version_uncovered_by_version_configs(tmp_path):
     config = baseline()
     config["versions"] = ["10.0.0"]
-    config["version_configs"] = {">=12.0.0": {"fromager_settings": {}}}
+    config["version_configs"] = {
+        ">=12.0.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}}
+    }
     errors = run(tmp_path, config)
     assert has(
         errors, "Version '10.0.0' in 'versions' does not match any entry in 'version_configs'"
@@ -341,8 +347,8 @@ def test_version_matching_multiple_overlapping_configs(tmp_path):
     config = baseline()
     config["versions"] = ["12.1.0"]
     config["version_configs"] = {
-        "<12.3.0": {"fromager_settings": {}},
-        ">=12.0.0": {"fromager_settings": {}},
+        "<12.3.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
+        ">=12.0.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
     }
     errors = run(tmp_path, config)
     assert has(errors, "matches multiple overlapping 'version_configs' entries")
@@ -352,8 +358,8 @@ def test_version_configs_exact_boundary_non_overlapping(tmp_path):
     config = baseline()
     config["versions"] = ["12.3.0"]
     config["version_configs"] = {
-        "<12.3.0": {"fromager_settings": {}},
-        ">=12.3.0": {"fromager_settings": {}},
+        "<12.3.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
+        ">=12.3.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
     }
     assert run(tmp_path, config) == []
 
@@ -362,7 +368,7 @@ def test_version_configs_prerelease_matched(tmp_path):
     config = baseline()
     config["versions"] = ["12.3.0a1"]
     config["version_configs"] = {
-        ">=12.0.0": {"fromager_settings": {}},
+        ">=12.0.0": {"changelog": ["Initial Lightwell validated build"], "fromager_settings": {}},
     }
     assert run(tmp_path, config) == []
 
@@ -379,7 +385,10 @@ def test_allowed_artifacts_top_level_valid(tmp_path):
 def test_allowed_artifacts_version_configs_valid(tmp_path):
     config = baseline()
     config["version_configs"] = {
-        ">=12.0.0": {"allowed_artifacts": ["pillow"]},
+        ">=12.0.0": {
+            "changelog": ["Initial Lightwell validated build"],
+            "allowed_artifacts": ["pillow"],
+        },
     }
     assert run(tmp_path, config) == []
 

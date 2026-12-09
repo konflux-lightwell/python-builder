@@ -2,7 +2,7 @@
 
 Checks field types, canonical package identity, PEP 440 version coverage,
 backend environment tokens, and explicit source-relative rewrite rules.
-Fromager settings remain opaque and are validated by Fromager at build time.
+Changelogs are validated here; other Fromager settings are validated by Fromager.
 See NOTICE for source provenance. Runtime file containment is enforced by
 lightwell_python.versioning in addition to these static syntax checks.
 """
@@ -24,6 +24,7 @@ REQUIRED_TOP_LEVEL_FIELDS = (
     "upstream_registry",
     "lightwell_builds_repo",
     "versions",
+    "version_configs",
 )
 REQUIRED_STRING_FIELDS = (
     "package",
@@ -32,13 +33,13 @@ REQUIRED_STRING_FIELDS = (
     "lightwell_builds_repo",
 )
 OPTIONAL_TOP_LEVEL_FIELDS = (
-    "version_configs",
     "allowed_artifacts",
     "canonical_source",
     "aliases",
 )
 TOP_LEVEL_FIELDS = REQUIRED_TOP_LEVEL_FIELDS + OPTIONAL_TOP_LEVEL_FIELDS
 VERSION_CONFIG_FIELDS = (
+    "changelog",
     "fromager_settings",
     "tests",
     "allowed_artifacts",
@@ -460,6 +461,37 @@ def _validate_version_rewrite(vr, loc: str, errors: list[str]) -> None:
             _validate_rewrite_file(entry, f"{loc}.files[{i}]", errors)
 
 
+def _validate_history(value, loc: str, errors: list[str], *, allow_empty: bool = False) -> None:
+    """Validate a range history or version-specific additions."""
+    if not isinstance(value, list) or (not value and not allow_empty):
+        qualifier = "a list" if allow_empty else "a non-empty list"
+        errors.append(f"{loc} must be {qualifier} of non-empty strings")
+        return
+    for index, entry in enumerate(value):
+        _require_nonempty_str(entry, f"{loc}[{index}]", errors)
+
+
+def _validate_specific_changelog(value, loc: str, errors: list[str]) -> None:
+    """Validate native Fromager version-keyed additions to a range history."""
+    if not isinstance(value, dict):
+        errors.append(f"{loc} must be an object")
+        return
+    seen: dict[Version, object] = {}
+    for key, entries in value.items():
+        label = f"{loc}['{key}']"
+        try:
+            version = Version(key)
+        except InvalidVersion:
+            errors.append(f"{label}: invalid changelog version")
+            continue
+        if version.local is not None:
+            errors.append(f"{label}: changelog keys must use public upstream versions")
+        if version in seen and seen[version] != entries:
+            errors.append(f"{label}: conflicting changelog for equivalent versions")
+        seen[version] = entries
+        _validate_history(entries, label, errors, allow_empty=True)
+
+
 def _validate_config_body(config, loc: str, errors: list[str]) -> None:
     """Validate the supported fields of a per-version configuration object."""
     if not isinstance(config, dict):
@@ -470,14 +502,20 @@ def _validate_config_body(config, loc: str, errors: list[str]) -> None:
         if field not in VERSION_CONFIG_FIELDS:
             errors.append(f"{loc}: unknown field '{field}'")
 
-    # fromager_settings type (optional; contents intentionally not validated,
-    # including any nested fromager_settings.env — that is a distinct field
-    # from the top-level 'env' below, opaque to this validator, and consumed
-    # by fromager itself rather than the build-backend-invocation process).
+    if "changelog" not in config:
+        errors.append(f"{loc}: missing required field 'changelog'")
+    else:
+        _validate_history(config["changelog"], f"{loc}.changelog", errors)
+
+    # Apart from changelog additions, Fromager settings are passed through.
     if "fromager_settings" in config and not isinstance(config["fromager_settings"], dict):
         errors.append(
             f"{loc}.fromager_settings must be an object, "
             f"got {type(config['fromager_settings']).__name__}"
+        )
+    elif "changelog" in config.get("fromager_settings", {}):
+        _validate_specific_changelog(
+            config["fromager_settings"]["changelog"], f"{loc}.fromager_settings.changelog", errors
         )
     if "tests" in config:
         _validate_tests(config["tests"], f"{loc}.tests", errors)
@@ -522,7 +560,7 @@ def _validate_version_configs(config: dict, errors: list[str]) -> None:
 def _validate_cross_references(config: dict, errors: list[str]) -> None:
     """Require each declared version to match exactly one configured range."""
     vcs = config.get("version_configs")
-    if not vcs or not isinstance(vcs, dict):
+    if not isinstance(vcs, dict):
         return
 
     versions = config.get("versions")

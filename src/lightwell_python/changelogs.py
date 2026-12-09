@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -71,7 +72,7 @@ def version_history(changelog: Changelog, version: str) -> list[str] | None:
 
 
 def collect_changelogs(packages_dir: Path) -> Catalog:
-    """Compile only explicitly configured histories for onboarded versions.
+    """Compile range histories and version-specific additions for onboarded versions.
 
     Args:
         packages_dir: Package JSON files from one pinned build-config checkout.
@@ -90,22 +91,44 @@ def collect_changelogs(packages_dir: Path) -> Catalog:
         errors = validate_file(path)
         if errors:
             raise TaskError(f"Invalid build config {path.name}: " + "; ".join(errors))
-        histories: Changelog = {}
-        for key, body in config.get("version_configs", {}).items():
-            try:
-                specifier = SpecifierSet(key, prereleases=True)
-            except InvalidSpecifier:
-                specifier = SpecifierSet(f"=={key}", prereleases=True)
-            history = merge_changelogs(body.get("fromager_settings", {}).get("changelog", {}))
-            for value in config["versions"]:
-                if Version(value) not in specifier:
-                    continue
-                entries = version_history(history, value)
-                if entries is not None:
-                    histories = merge_changelogs(histories, {Version(value).public: entries})
-        if histories:
-            catalog[config["canonical_name"]] = histories
+        catalog[config["canonical_name"]] = expand_changelogs(config)
     return catalog
+
+
+def expand_changelogs(config: dict[str, Any]) -> Changelog:
+    """Expand validated range histories for onboarded versions only.
+
+    Args:
+        config: Validated package configuration with exactly one range per version.
+
+    Returns:
+        Fromager histories containing range entries followed by version-specific
+        additions. Each version receives its own independent list.
+
+    Raises:
+        TaskError: Native histories conflict or contain malformed data.
+    """
+    result: Changelog = {}
+    keys: dict[Version, str] = {}
+    for key, body in config["version_configs"].items():
+        try:
+            specifier = SpecifierSet(key, prereleases=True)
+        except InvalidSpecifier:
+            specifier = SpecifierSet(f"=={key}", prereleases=True)
+        specific = merge_changelogs(body.get("fromager_settings", {}).get("changelog", {}))
+        additions = {Version(version): entries for version, entries in specific.items()}
+        for value in config["versions"]:
+            if Version(value) in specifier:
+                public = Version(value).public
+                identity = Version(public)
+                entries = [*body["changelog"], *additions.get(identity, [])]
+                if identity in keys:
+                    if result[keys[identity]] != entries:
+                        raise TaskError(f"Conflicting changelog for version {public}")
+                else:
+                    keys[identity] = public
+                    result[public] = entries
+    return result
 
 
 def load_changelogs(path: Path) -> Catalog:

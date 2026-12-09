@@ -1109,7 +1109,12 @@ def _run_wheels_with_runner(tmp_path, sdists_dir, runner):
 def test_wheels_run_passes_rendered_constraints_file_to_fromager(
     tmp_path, sdist_input, package_config, make_wheel
 ):
-    package_config["version_configs"] = {"1.0": {"build_constraints": ["setuptools<82"]}}
+    package_config["version_configs"] = {
+        "1.0": {
+            "changelog": ["Initial Lightwell validated build"],
+            "build_constraints": ["setuptools<82"],
+        }
+    }
     write_json(sdist_input / "build-configs/packages/demo.json", package_config)
     write_json(sdist_input / "backend-env.json", {})
     (sdist_input / ".commit").write_text("abcdef1")
@@ -1150,7 +1155,7 @@ def test_wheels_share_dependency_histories_with_every_fromager_command(
     restored = checkout_input if checkout else wheel_input
     catalog = {
         "certifi": {"2026.11.20": ["Initial Lightwell validated build"]},
-        "demo": {"1.0": ["Persisted primary build"]},
+        "demo": {"1.0": ["Initial Lightwell validated build"]},
     }
     path = restored / "build-configs/changelogs.json"
     write_json(path, catalog)
@@ -1201,7 +1206,12 @@ def test_conflicting_primary_and_shared_histories_fail_before_build(
     """Disagreement in the handoff cannot silently assign another build number."""
     path = wheel_input / "build-configs/packages/demo.json"
     config = json.loads(path.read_text())
-    config["version_configs"] = {">=0": {"fromager_settings": {"changelog": {"1.0": ["primary"]}}}}
+    config["version_configs"] = {
+        ">=0": {
+            "changelog": ["Initial Lightwell validated build"],
+            "fromager_settings": {"changelog": {"1.0": ["primary"]}},
+        }
+    }
     write_json(path, config)
     write_json(wheel_input / "build-configs/changelogs.json", {"demo": {"1.0": ["different"]}})
     runner = wheel_builder(make_wheel)

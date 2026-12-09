@@ -29,34 +29,49 @@ def configured_package(package_config, *, name="demo", versions=None, rules=None
     return config
 
 
-def test_collects_only_explicit_histories_for_declared_matching_versions(tmp_path, package_config):
+def test_collects_combined_histories_for_declared_matching_versions(tmp_path, package_config):
     config = configured_package(
         package_config,
         name="dependency",
         versions=["1.0", "2.0", "3.0"],
         rules={
-            "<2": {},
+            "<2": {"changelog": ["old range"]},
             ">=2": {
+                "changelog": ["new range"],
                 "fromager_settings": {
                     "env": {"DEPENDENCY_ONLY": "value"},
                     "changelog": {"1.0": ["wrong range"], "2.0": ["first"], "4.0": ["future"]},
-                }
+                },
             },
         },
     )
     write_json(tmp_path / "dependency.json", config)
     write_json(tmp_path / "demo.json", package_config)
-    assert collect_changelogs(tmp_path) == {"dependency": {"2.0": ["first"]}}
+    assert collect_changelogs(tmp_path) == {
+        "demo": {"1.0": ["Initial Lightwell validated build"]},
+        "dependency": {
+            "1.0": ["old range"],
+            "2.0": ["new range", "first"],
+            "3.0": ["new range"],
+        },
+    }
 
 
-def test_collects_empty_history_and_equivalent_version_spelling(tmp_path, package_config):
+def test_collects_empty_additions_and_equivalent_version_spelling(tmp_path, package_config):
     config = configured_package(
         package_config,
         versions=["1.0.0", "2.0"],
-        rules={">=0": {"fromager_settings": {"changelog": {"1.0": [], "2.0": ["one", "two"]}}}},
+        rules={
+            ">=0": {
+                "changelog": ["initial"],
+                "fromager_settings": {"changelog": {"1.0": [], "2.0": ["one", "two"]}},
+            }
+        },
     )
     write_json(tmp_path / "demo.json", config)
-    assert collect_changelogs(tmp_path) == {"demo": {"1.0.0": [], "2.0": ["one", "two"]}}
+    assert collect_changelogs(tmp_path) == {
+        "demo": {"1.0.0": ["initial"], "2.0": ["initial", "one", "two"]}
+    }
 
 
 @pytest.mark.parametrize("kind", ["ambiguous", "uncovered", "invalid", "identity"])
@@ -148,17 +163,19 @@ def test_primary_keeps_explicit_history_without_runtime_append(
     package_config["version_configs"] = {
         ">=0": {"fromager_settings": {"changelog": {"1.0.0": history}}}
     }
+    package_config["version_configs"][">=0"]["changelog"] = ["base"]
     write_json(tmp_path / "demo.json", package_config)
     config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
     config.render_settings(tmp_path / "settings/demo.yaml", Package("demo", "1.0"), "1.0+rhlw.1")
     settings = yaml.safe_load((tmp_path / "settings/demo.yaml").read_text())
-    assert settings["changelog"] == {"1.0.0": history}
-    assert config.settings["changelog"] == {"1.0.0": history}
+    assert settings["changelog"] == {"1.0": ["base", *history]}
+    assert config.settings["changelog"] == {"1.0": ["base", *history]}
     assert "Using the primary package's configured changelog" in caplog.messages
     assert "No stored primary changelog; adding the initial build entry" not in caplog.messages
 
 
 def test_primary_merges_shared_history_and_retains_source_settings(tmp_path, package_config):
+    package_config["version_configs"][">=0"]["changelog"] = ["published"]
     write_json(tmp_path / "demo.json", package_config)
     config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
     config.render_settings(
@@ -168,19 +185,17 @@ def test_primary_merges_shared_history_and_retains_source_settings(tmp_path, pac
         changelog={"1.0.0": ["published"], "2.0": ["another version"]},
     )
     settings = yaml.safe_load((tmp_path / "settings/demo.yaml").read_text())
-    assert settings["changelog"] == {"1.0.0": ["published"], "2.0": ["another version"]}
+    assert settings["changelog"] == {"1.0": ["published"], "2.0": ["another version"]}
     assert settings["purl"]["version"] == "1.0+rhlw.1"
     assert "destination_filename" in settings["download_source"]
 
 
-def test_primary_without_persisted_history_keeps_legacy_cache_bump(
+def test_primary_without_configured_history_fails_without_runtime_injection(
     tmp_path, package_config, caplog
 ):
     caplog.set_level("INFO")
     write_json(tmp_path / "demo.json", package_config)
     config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
-    config.render_settings(tmp_path / "demo.yaml", Package("demo", "1.0"), "1.0")
-    assert yaml.safe_load((tmp_path / "demo.yaml").read_text())["changelog"] == {
-        "1.0": ["Lightwell build for demo==1.0"]
-    }
-    assert "No stored primary changelog; adding the initial build entry" in caplog.messages
+    with pytest.raises(TaskError, match="No configured changelog"):
+        config.render_settings(tmp_path / "demo.yaml", Package("demo", "2.0"), "2.0")
+    assert not (tmp_path / "demo.yaml").exists()

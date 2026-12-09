@@ -37,8 +37,8 @@ The source is the **calunga-python build-config repository**, in
 `packages/<canonical-package-name>.json`. The source task reads the revision
 selected by `BUILD_CONFIGS_REVISION`.
 
-Changelogs use the existing `fromager_settings` inside a version rule. For
-example, this package-config excerpt records the first build of two versions:
+Each version rule requires a non-empty `changelog` list. It applies to every
+onboarded version matching the range. For example:
 
 ```json
 {
@@ -46,25 +46,21 @@ example, this package-config excerpt records the first build of two versions:
   "versions": ["1.0", "2.0"],
   "version_configs": {
     ">=0": {
-      "fromager_settings": {
-        "changelog": {
-          "1.0": ["Initial Lightwell validated build"],
-          "2.0": ["Initial Lightwell validated build"]
-        }
-      }
+      "changelog": ["Initial Lightwell validated build"]
     }
   }
 }
 ```
 
-The range `>=0` selects the configuration for both versions. Each key inside
-`changelog` records the history of one version. Both versions expect tag `1`.
-Adding a version to `versions` alone does not create its changelog.
+Both versions expect tag `1`. Adding another version to `versions` gives it the
+same history automatically, provided it matches the range. Versions absent from
+`versions` do not inherit the history. Every declared version must match exactly
+one rule; missing or empty range histories are rejected.
 
 ## How the builder passes it to Fromager
 
-1. The source task scans package configs and collects explicit histories for
-   versions listed in `versions` and covered by their matching version rule.
+1. The source task expands range histories for versions listed in `versions`,
+   appending any version-specific additions from their matching rule.
 2. It saves the shared catalog as `build-configs/changelogs.json` alongside the
    prepared source and primary package config.
 3. The wheel task restores that handoff and writes one YAML file per configured
@@ -88,15 +84,42 @@ are not included in the shared changelog files.
 
 ## Recording a rebuild
 
-Append an entry to the affected version's history, for example:
+To rebuild every onboarded version in a range, append an item to that range's
+`changelog`. To rebuild only one version, add its extra entries inside
+`fromager_settings.changelog`:
+
+```json
+{
+  "versions": ["1.0", "2.0"],
+  "version_configs": {
+    ">=0": {
+      "changelog": ["Initial Lightwell validated build"],
+      "fromager_settings": {
+        "changelog": {
+          "2.0": ["Rebuild with updated bundled libraries"]
+        }
+      }
+    }
+  }
+}
+```
+
+The builder concatenates the range entries first, then that version's entries:
 
 ```yaml
 changelog:
+  '1.0':
+    - Initial Lightwell validated build
   '2.0':
     - Initial Lightwell validated build
     - Rebuild with updated bundled libraries
 ```
 
-Version `2.0` now expects tag `2`; version `1.0` keeps its existing history.
+Version `2.0` expects tag `2`; version `1.0` still expects tag `1`. Version-specific
+lists contain **additional entries only**: do not repeat the initial range entry.
+An empty version-specific list adds nothing; the range list remains required.
+Additions apply only within their containing range. Equivalent version keys such
+as `2.0` and `2.0.0` identify the same public version.
+
 A retry of the same build does not need another entry. A matching cached wheel
 can still be reused: a changelog is not an unconditional rebuild switch.

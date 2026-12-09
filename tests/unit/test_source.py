@@ -293,6 +293,7 @@ def test_sdist_lookup_requires_exact_version(tmp_path):
 def test_config_resolution_and_literal_environment(tmp_path, package_config):
     package_config["version_configs"] = {
         ">=1.0": {
+            "changelog": ["Initial Lightwell validated build"],
             "env": {"VERSION_OVERRIDE": "{COMPUTED_VERSION}", "LITERAL": "$(touch /tmp/nope)"},
             "allowed_artifacts": ["demo", "companion"],
         }
@@ -304,7 +305,7 @@ def test_config_resolution_and_literal_environment(tmp_path, package_config):
     assert env == {"VERSION_OVERRIDE": "1.0+rhlw.1", "LITERAL": "$(touch /tmp/nope)"}
     assert config.allowed == {"demo", "companion"}
     config.render_settings(tmp_path / "settings/demo.yaml", Package("demo", "1.0"), "1.0+rhlw.1")
-    assert config.settings == {}
+    assert config.settings == {"changelog": {"1.0": ["Initial Lightwell validated build"]}}
     assert "pkg:pypi/demo@1.0" in (tmp_path / "settings/demo.yaml").read_text()
     with pytest.raises(TaskError, match="one version rule"):
         BuildConfig.load(path, Package("demo", "0.9"))

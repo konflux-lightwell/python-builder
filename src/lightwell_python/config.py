@@ -14,7 +14,12 @@ import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
 
-from lightwell_python.changelogs import Changelog, merge_changelogs, version_history
+from lightwell_python.changelogs import (
+    Changelog,
+    expand_changelogs,
+    merge_changelogs,
+    version_history,
+)
 from lightwell_python.config_validation import validate_file
 from lightwell_python.runtime import Package, TaskError, read_json
 
@@ -26,7 +31,7 @@ class BuildConfig:
     """Package settings selected from a single build-config snapshot.
 
     Attributes:
-        settings: Fromager settings before runtime PURL and changelog additions.
+        settings: Fromager settings with expanded histories, before runtime PURL metadata.
         env: Backend environment templates containing supported runtime tokens.
         rewrites: Explicit path/pattern/replacement rules; empty means use defaults.
         allowed: Canonical names permitted to be built from source in remediation.
@@ -53,7 +58,6 @@ class BuildConfig:
 
         Returns:
             Resolved settings, environment templates, rewrite rules, and allowlist.
-            Configs without version rules use empty settings and the package allowlist.
 
         Raises:
             TaskError: Schema validation fails, the package identity differs, or version
@@ -84,8 +88,10 @@ class BuildConfig:
             or config.get("canonical_source")
             or {"type": "pypi-sdist"}
         )
+        settings = copy.deepcopy(selected.get("fromager_settings", {}))
+        settings["changelog"] = expand_changelogs(config)
         return cls(
-            settings=selected.get("fromager_settings", {}),
+            settings=settings,
             env=selected.get("env", {}),
             rewrites=selected.get("version_rewrite", {}).get("files", []),
             allowed=frozenset(
@@ -120,8 +126,8 @@ class BuildConfig:
     ) -> None:
         """Write per-package Fromager YAML for this build.
 
-        PURL metadata records both upstream and computed versions. Explicit histories
-        are preserved; an unconfigured primary retains the legacy one-entry cache bump.
+        PURL metadata records both upstream and computed versions. Expanded histories
+        are preserved and must include the primary version.
         The download_source destination filename is pinned to the
         name create_sdist() already writes into the pre-placed sdist cache, so Fromager
         finds our version-rewritten archive instead of deriving a cache filename from
@@ -151,12 +157,8 @@ class BuildConfig:
             version=computed, upstream=f"pkg:pypi/{package.name}@{quote(package.version, safe='')}"
         )
         if version_history(history, package.version) is None:
-            LOG.info("No stored primary changelog; adding the initial build entry")
-            history[Version(package.version).public] = [
-                f"Lightwell build for {package.requirement}"
-            ]
-        else:
-            LOG.info("Using the primary package's configured changelog")
+            raise TaskError(f"No configured changelog for {package.requirement}")
+        LOG.info("Using the primary package's configured changelog")
         download_source.setdefault(
             "destination_filename", "${canonicalized_name}-${version}.tar.gz"
         )
