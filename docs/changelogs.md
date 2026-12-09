@@ -78,9 +78,9 @@ changelog:
     - Initial Lightwell validated build
 ```
 
-When another package needs `demo==2.0`, Fromager expects tag `1` and can reuse
-`demo-2.0-1-py3-none-any.whl`. Other dependency source and environment settings
-are not included in the shared changelog files.
+When another package depends on `demo==2.0`, the shared changelog tells Fromager
+to expect build tag `1`. It can therefore reuse the matching cached wheel,
+`demo-2.0-1-py3-none-any.whl`.
 
 ## Recording a rebuild
 
