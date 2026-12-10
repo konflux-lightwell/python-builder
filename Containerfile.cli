@@ -44,9 +44,14 @@ RUN gcc -O2 -o /usr/local/libexec/netguard /usr/local/src/netguard.c && \
 # environment, before fromager's own modules are imported. The .pth executes
 # on every /src/venv interpreter startup.
 COPY netguard/lightwell_netguard_isolation.py netguard/lightwell-netguard-isolation.pth /tmp/netguard-install/
-RUN SITE=$(/src/venv/bin/python -c 'import site; print(site.getsitepackages()[0])') && \
-    install -m 0644 /tmp/netguard-install/lightwell_netguard_isolation.py "$SITE/" && \
-    install -m 0644 /tmp/netguard-install/lightwell-netguard-isolation.pth "$SITE/" && \
+RUN patched=0 && \
+    for v in /src/venv-3.* /src/venv; do [ -d "$v" ] && [ ! -L "$v" ] || continue; \
+        SITE=$("$v/bin/python" -c 'import site; print(site.getsitepackages()[0])') && \
+        install -m 0644 /tmp/netguard-install/lightwell_netguard_isolation.py "$SITE/" && \
+        install -m 0644 /tmp/netguard-install/lightwell-netguard-isolation.pth "$SITE/" && \
+        patched=$((patched+1)); \
+    done && \
+    [ "$patched" -gt 0 ] || { echo "ERROR: no venv patched for netguard" >&2; exit 1; } && \
     rm -rf /tmp/netguard-install
 # Both stages share the base interpreter and the environment's absolute path.
 COPY --from=task-package-build /opt/lightwell /opt/lightwell
