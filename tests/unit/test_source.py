@@ -290,6 +290,26 @@ def test_sdist_lookup_requires_exact_version(tmp_path):
         find_sdist(tmp_path, Package("demo", "1.1"))
 
 
+def test_sdist_lookup_accepts_zip(tmp_path):
+    (tmp_path / "demo-1.0.zip").write_bytes(b"zip bytes")
+    found = find_sdist(tmp_path, Package("demo", "1.0"))
+    assert found.name == "demo-1.0.zip"
+    assert found.read_bytes() == b"zip bytes"
+
+
+def test_sdist_lookup_prefers_tar_gz_over_zip(tmp_path):
+    (tmp_path / "demo-1.0.zip").write_bytes(b"zip bytes")
+    (tmp_path / "demo-1.0.tar.gz").write_bytes(b"tar bytes")
+    found = find_sdist(tmp_path, Package("demo", "1.0"))
+    assert found.name == "demo-1.0.tar.gz"
+    assert found.read_bytes() == b"tar bytes"
+
+
+def test_sdist_lookup_missing_archive_fails(tmp_path):
+    with pytest.raises(TaskError):
+        find_sdist(tmp_path, Package("demo", "1.0"))
+
+
 def test_config_resolution_and_literal_environment(tmp_path, package_config):
     package_config["version_configs"] = {
         ">=1.0": {
