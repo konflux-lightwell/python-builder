@@ -5,13 +5,27 @@
   ],
   "automerge": false,
   "enabledManagers": [
-    "dockerfile"
+    "dockerfile",
+    "custom.regex"
   ],
   "dockerfile": {
     "managerFilePatterns": [
       "/^Containerfile\\.cli$/"
     ]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "matchStrings": [
+        "export (?<depName>RUST_VERSION)=(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "rust-version",
+      "versioningTemplate": "semver",
+      "managerFilePatterns": [
+        "^Containerfile$"
+      ]
+    }
+  ],
   "packageRules": [
     {
       "matchManagers": [
