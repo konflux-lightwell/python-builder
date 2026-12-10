@@ -9,6 +9,7 @@ CONSTRAINT_FILES=()
 PACKAGES=()
 BUILD_SEQUENCE_SUMMARIES=()
 CHECKOUT_ROOT=""
+PYTHON_VERSION=""
 
 # Help function
 show_help() {
@@ -32,6 +33,10 @@ OPTIONS:
     --max-jobs N                    Maximum parallel jobs for builds (default: all CPUs)
     -c, --constraint FILE           Constrain versions using the given constraints file.
                                     This option can be used multiple times.
+    --python-version VERSION      Python version for Fromager (e.g. 3.12, 3.13, 3.14).
+                                    Validated as 3.12/3.13/3.14; resolves to
+                                    fromager-VERSION on PATH. Default: system
+                                    fromager (3.12).
     --checkout-root DIR             Build from a pre-staged git checkout instead of
                                     resolving/bootstrapping a dependency graph. DIR must
                                     be the package's "<name>-<version>" checkout
@@ -52,6 +57,7 @@ EXAMPLES:
     $0 urllib3==2.4.0 requests==2.31.0
     $0 --cache-wheel-server-url https://wheels.example.com urllib3==2.4.0 requests==2.31.0
     $0 --checkout-root /work/checkouts/urllib3-2.4.0 urllib3==2.4.0
+    $0 --python-version 3.13 urllib3==2.4.0
 
 ENVIRONMENT:
     DEBUG=1                        Enable debug mode with verbose output
@@ -109,6 +115,14 @@ while [[ $# -gt 0 ]]; do
             CONSTRAINT_FILES+=("$2")
             shift 2
             ;;
+        --python-version)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: --python-version requires a value" >&2
+                exit 1
+            fi
+            PYTHON_VERSION="$2"
+            shift 2
+            ;;
         --checkout-root)
             if [[ $# -lt 2 ]]; then
                 echo "Error: --checkout-root requires a value" >&2
@@ -136,6 +150,20 @@ if [[ ${#PACKAGES[@]} -eq 0 ]]; then
     exit 1
 fi
 
+if [[ -n "$PYTHON_VERSION" ]]; then
+    if [[ ! "$PYTHON_VERSION" =~ ^3\.(12|13|14)$ ]]; then
+        echo "Error: --python-version must be 3.12, 3.13, or 3.14, got: $PYTHON_VERSION" >&2
+        exit 1
+    fi
+    FROMAGER_BIN="fromager-${PYTHON_VERSION}"
+    if ! command -v "$FROMAGER_BIN" >/dev/null 2>&1; then
+        echo "Error: $FROMAGER_BIN not found on PATH (requested --python-version $PYTHON_VERSION)" >&2
+        exit 1
+    fi
+else
+    FROMAGER_BIN="fromager"
+fi
+
 # --checkout-root is documented as single-package only: it is staged into a
 # single work-dir/<name>-<version> directory, so more than one PACKAGE would
 # silently share that one checkout root. Fail before attempting any build.
@@ -153,6 +181,8 @@ fi
 log() {
     echo "[$(date --utc -Ins)] $1" >&2
 }
+
+log "Using Fromager binary: ${FROMAGER_BIN} (Python ${PYTHON_VERSION:-default 3.12})"
 
 log "Setting up CA trust"
 ca_bundle=/mnt/trusted-ca/ca-bundle.crt
@@ -267,8 +297,8 @@ for PACKAGE in "${PACKAGES[@]}"; do
                 step_args+=(--wheel-server-url "$WHEEL_SERVER_URL")
             fi
             step_args+=("$NAME" "$VERSION")
-            echo "Running: fromager ${step_args[*]}"
-            fromager "${step_args[@]}"
+            echo "Running: $FROMAGER_BIN ${step_args[*]}"
+            "$FROMAGER_BIN" "${step_args[@]}"
         done
 
         # fromager's "step build-wheel" only moves prior build output into
@@ -299,8 +329,8 @@ for PACKAGE in "${PACKAGES[@]}"; do
         if [ -n "$WHEEL_SERVER_URL" ]; then
             fromager_args+=(--cache-wheel-server-url "$WHEEL_SERVER_URL")
         fi
-        echo "Running: fromager ${fromager_args[*]}"
-        fromager "${fromager_args[@]}"
+        echo "Running: $FROMAGER_BIN ${fromager_args[*]}"
+        "$FROMAGER_BIN" "${fromager_args[@]}"
 
         log "Building wheels from build order"
         fromager_build_args=(
@@ -328,8 +358,8 @@ for PACKAGE in "${PACKAGES[@]}"; do
             fromager_build_args+=(--cache-wheel-server-url "$WHEEL_SERVER_URL")
         fi
 
-        echo "Running: fromager ${fromager_build_args[*]}"
-        fromager "${fromager_build_args[@]}"
+        echo "Running: $FROMAGER_BIN ${fromager_build_args[*]}"
+        "$FROMAGER_BIN" "${fromager_build_args[@]}"
 
         # Save build sequence summary before clearing work-dir
         save_build_sequence_summary "$PACKAGE"
@@ -338,18 +368,19 @@ for PACKAGE in "${PACKAGES[@]}"; do
     # check for manylinux wheels
     log "Checking for manylinux wheels in need of auditwheel repair"
 
-    if [ -n "$(find wheels-repo/downloads -name '*linux_x86_64.whl' | head -1)" ]; then
+    # Detect unrepaired Linux wheels (not yet manylinux) across all architectures
+    if [ -n "$(find wheels-repo/downloads -maxdepth 1 -name '*-linux_*.whl' ! -name '*manylinux*' -print -quit)" ]; then
         log manylinux wheels have been found, auditwheel step required
 
-        # Extract shared libraries from wheels so auditwheel can find
-        # wheel-internal libs (e.g. pyre's libjournal.so) during repair.
+        # Extract shared libraries from wheels so auditwheel can find wheel-internal libs (e.g. pyre's libjournal.so) during repair.
         wheel_libs_dir=$(mktemp -d)
-        for whl in wheels-repo/downloads/*linux_x86_64.whl; do
+        mapfile -d '' _audit_wheels < <(find wheels-repo/downloads -maxdepth 1 -name '*-linux_*.whl' ! -name '*manylinux*' -print0)
+        for whl in "${_audit_wheels[@]}"; do
             unzip -joq "$whl" '*.so' '*.so.*' -d "$wheel_libs_dir" 2>/dev/null || true
         done
         export LD_LIBRARY_PATH="${wheel_libs_dir}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-        auditwheel repair wheels-repo/downloads/*linux_x86_64.whl -w wheels-repo/downloads
+        auditwheel repair "${_audit_wheels[@]}" -w wheels-repo/downloads
         rm -rf "$wheel_libs_dir"
 
         # auditwheel >= 6.5 embeds CycloneDX SBOMs in repaired wheels by default.
@@ -384,7 +415,7 @@ for PACKAGE in "${PACKAGES[@]}"; do
     # Patch Fromager SBOMs with PURL identifying the wheel and its origin index.
     # Must run after auditwheel repair since the final filename isn't known until then.
     log "Patching Fromager SBOMs: adding PURL and renaming to redhat.spdx.json"
-    # Only patch pure-python and manylinux wheels (skip original linux_x86_64
+    # Only patch pure-python and manylinux wheels (skip unrepaired linux_*
     # wheels since auditwheel already produced their manylinux replacements).
     for whl in wheels-repo/downloads/*none-any.whl wheels-repo/downloads/*manylinux*.whl; do
         [ -f "$whl" ] || continue
