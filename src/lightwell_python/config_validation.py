@@ -36,6 +36,7 @@ OPTIONAL_TOP_LEVEL_FIELDS = (
     "allowed_artifacts",
     "canonical_source",
     "aliases",
+    "build_extra",
 )
 TOP_LEVEL_FIELDS = REQUIRED_TOP_LEVEL_FIELDS + OPTIONAL_TOP_LEVEL_FIELDS
 VERSION_CONFIG_FIELDS = (
@@ -67,6 +68,9 @@ TOKEN_PATTERN = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 # Retain the existing POSIX environment identifier contract for JSON handoffs.
 ENV_KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# PEP 503 canonical project name: lowercase runs joined by single hyphens.
+CANONICAL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def _require_nonempty_str(value, label: str, errors: list[str]) -> None:
@@ -253,6 +257,40 @@ def _validate_build_constraints(items, loc: str, errors: list[str]) -> None:
             Requirement(item)
         except InvalidRequirement as e:
             errors.append(f"{iloc}: invalid PEP 508 requirement '{item}': {e}")
+
+
+def _validate_build_extra(config: dict, errors: list[str]) -> None:
+    """Validate an optional list of canonical companion package names.
+
+    Each name is a companion built and installed with this package; its version
+    is resolved from its own build-config at build time. Cross-file checks (the
+    companion config exists) belong to the calunga-python corpus validator.
+    """
+    if "build_extra" not in config:
+        return
+    items = config["build_extra"]
+    if not isinstance(items, list):
+        errors.append(f"'build_extra' must be a list, got {type(items).__name__}")
+        return
+    if not items:
+        errors.append("'build_extra' must be a non-empty list")
+        return
+    seen: set[str] = set()
+    for i, item in enumerate(items):
+        iloc = f"build_extra[{i}]"
+        if not isinstance(item, str) or not item.strip():
+            errors.append(f"{iloc} must be a non-empty string")
+            continue
+        if not CANONICAL_NAME_PATTERN.match(item):
+            errors.append(
+                f"{iloc} ('{item}') must be a canonical package name "
+                f"with no version, extras, or marker"
+            )
+            continue
+        if item in seen:
+            errors.append(f"{iloc}: duplicate package '{item}'")
+        else:
+            seen.add(item)
 
 
 def _validate_allowed_artifacts(allowed, loc: str, errors: list[str]) -> None:
@@ -613,6 +651,7 @@ def validate_file(path: Path) -> list[str]:
         return errors
 
     _validate_top_level(config, path, errors)
+    _validate_build_extra(config, errors)
     _validate_versions(config, errors)
     _validate_version_configs(config, errors)
     _validate_cross_references(config, errors)
