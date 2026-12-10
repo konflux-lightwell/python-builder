@@ -14,6 +14,10 @@ from packaging.version import Version
 
 from lightwell_python.runtime import Package, TaskError
 
+# Source-distribution archive extensions, most preferred first. Limited to the
+# formats parse_sdist_filename and the fromager normalization step accept.
+SDIST_EXTENSIONS = (".tar.gz", ".zip")
+
 
 def create_archive(
     source: Path, target: Path, prefix: str = ".", *, normalize: bool = False
@@ -111,6 +115,9 @@ def find_sdist(root: Path, package: Package, computed: str | None = None) -> Pat
         package: Required distribution and upstream version.
         computed: Optional computed version also accepted during cache lookup.
 
+    The matched archive's extension is preserved so its bytes stay identical to
+    the acquired source, keeping the recorded source-origin digest valid.
+
     Returns:
         The canonical upstream-version path under downloads, copying the matching
         archive there if necessary. Version comparisons use PEP 440 semantics.
@@ -120,12 +127,13 @@ def find_sdist(root: Path, package: Package, computed: str | None = None) -> Pat
     """
     versions = {Version(package.version), Version(computed or package.version)}
     for directory in (root / "downloads", root):
-        for candidate in sorted(directory.glob("*.tar.gz")):
-            name, version = parse_sdist_filename(candidate.name)
-            if name == package.name and version in versions:
-                target = root / "downloads" / f"{package.name}-{package.version}.tar.gz"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if candidate != target:
-                    shutil.copyfile(candidate, target)
-                return target
+        for extension in SDIST_EXTENSIONS:
+            for candidate in sorted(directory.glob(f"*{extension}")):
+                name, version = parse_sdist_filename(candidate.name)
+                if name == package.name and version in versions:
+                    target = root / "downloads" / f"{package.name}-{package.version}{extension}"
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if candidate != target:
+                        shutil.copyfile(candidate, target)
+                    return target
     raise TaskError(f"No pre-placed sdist for {package.requirement}")
