@@ -808,6 +808,7 @@ ENV HDF5_DIR=/opt/_internal/hdf5
 WORKDIR /src
 # perl-IPC-Cmd is a build tool (not bundled in wheels)
 # cmake needed for CMake-based builds (libjpeg-turbo, libtiff, openblas)
+# iproute provides ip for fromager --network-isolation loopback setup
 RUN dnf -y update && \
     dnf -y install \
     --setopt install_weak_deps=0 \
@@ -815,8 +816,8 @@ RUN dnf -y update && \
     cmake \
     zip \
     unzip \
-    && dnf clean all \
-    && rm -rf /var/cache/dnf
+    iproute \
+    && dnf clean all && rm -rf /var/cache/dnf
 
 COPY builder_requirements /src/builder_requirements
 COPY scripts/* /usr/local/bin/
@@ -837,6 +838,9 @@ RUN cpython3.14 -m venv venv-3.14
 RUN venv-3.14/bin/python -m pip install -r builder_requirements/requirements-3.14.txt --no-deps --no-cache-dir --require-hashes
 RUN venv-3.14/bin/pip install --no-deps /src/package_plugins
 
+
+# backwards-compat symlink for Containerfile.cli and tests/check_runtime.py
+RUN ln -s /src/venv-3.12 /src/venv
 
 # set up default python/wheel/fromager to 3.12 to preserve backwards compatibility
 RUN \
