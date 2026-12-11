@@ -37,8 +37,10 @@ The source is the **calunga-python build-config repository**, in
 `packages/<canonical-package-name>.json`. The source task reads the revision
 selected by `BUILD_CONFIGS_REVISION`.
 
-Each version rule requires a non-empty `changelog` list. It applies to every
-onboarded version matching the range. For example:
+Each version rule requires a `changelog` list. Calunga-python validates whether
+a version may have an empty history; the builder accepts empty lists without
+loading an exception policy. A non-empty list applies to every onboarded version
+matching the range. For example:
 
 ```json
 {
@@ -55,7 +57,10 @@ onboarded version matching the range. For example:
 Both versions expect tag `1`. Adding another version to `versions` gives it the
 same history automatically, provided it matches the range. Versions absent from
 `versions` do not inherit the history. Every declared version must match exactly
-one rule; missing or empty range histories are rejected.
+one rule. The `changelog` field remains required, but `[]` is accepted for an empty
+history. For example, `"==0.4.0": {"changelog": []}` expands to `"0.4.0": []`.
+That entry survives the source snapshot and dependency settings handoff without
+a synthetic build entry. Calunga owns the allowlist for these historical versions.
 
 ## How the builder passes it to Fromager
 

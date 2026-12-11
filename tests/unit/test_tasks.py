@@ -128,8 +128,9 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
     assert not (work / "source" / ".git").exists()
 
 
+@pytest.mark.parametrize("empty_dependency", [False, True])
 def test_source_snapshots_dependency_changelogs_from_pinned_revision(
-    tmp_path, git_repo, config_repo, package_config, caplog
+    tmp_path, git_repo, config_repo, package_config, caplog, empty_dependency
 ):
     """The handoff keeps dependency history from the requested config commit."""
     caplog.set_level("INFO")
@@ -139,7 +140,9 @@ def test_source_snapshots_dependency_changelogs_from_pinned_revision(
         canonical_name="certifi",
         lightwell_builds_repo="pypi.org-certifi",
         versions=["2026.11.20"],
-        version_configs={">=0": {"changelog": ["Initial Lightwell validated build"]}},
+        version_configs={
+            ">=0": {"changelog": [] if empty_dependency else ["Initial Lightwell validated build"]}
+        },
     )
     path = config_repo / "packages/certifi.json"
     write_json(path, dependency)
@@ -174,7 +177,9 @@ def test_source_snapshots_dependency_changelogs_from_pinned_revision(
         runner=Runner(),
     )
     assert read_json(tmp_path / "handoff/build-configs/changelogs.json") == {
-        "certifi": {"2026.11.20": ["Initial Lightwell validated build"]},
+        "certifi": {
+            "2026.11.20": [] if empty_dependency else ["Initial Lightwell validated build"]
+        },
         "demo": {"1.0": ["Initial Lightwell validated build"]},
     }
     assert (tmp_path / "handoff/build-configs/.commit").read_text().strip() == pinned
