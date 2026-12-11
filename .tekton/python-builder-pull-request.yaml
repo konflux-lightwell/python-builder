@@ -15,7 +15,7 @@ metadata:
       "overrides/***".pathChanged() ||
       "scripts/***".pathChanged() ||
       "tests/***".pathChanged() ||
-      "requirements*.txt".pathChanged() ||
+      "builder_requirements/***".pathChanged() ||
       "src/lightwell_python/build_summary.py".pathChanged() ||
       "manylinux-entrypoint".pathChanged() ||
       ".tekton/docker-build-multi-platform-oci-ta.yaml".pathChanged() ||
