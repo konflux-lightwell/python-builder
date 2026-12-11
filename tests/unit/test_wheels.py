@@ -1145,8 +1145,9 @@ def test_wheels_run_omits_constraints_file_when_config_has_none(
 
 
 @pytest.mark.parametrize("checkout", [False, True])
+@pytest.mark.parametrize("empty_dependency", [False, True])
 def test_wheels_share_dependency_histories_with_every_fromager_command(
-    tmp_path, wheel_input, checkout_input, make_wheel, checkout, caplog
+    tmp_path, wheel_input, checkout_input, make_wheel, checkout, caplog, empty_dependency
 ):
     """Every build phase receives the catalog while the primary keeps one entry."""
     import yaml
@@ -1154,7 +1155,9 @@ def test_wheels_share_dependency_histories_with_every_fromager_command(
     caplog.set_level("INFO")
     restored = checkout_input if checkout else wheel_input
     catalog = {
-        "certifi": {"2026.11.20": ["Initial Lightwell validated build"]},
+        "certifi": {
+            "2026.11.20": [] if empty_dependency else ["Initial Lightwell validated build"]
+        },
         "demo": {"1.0": ["Initial Lightwell validated build"]},
     }
     path = restored / "build-configs/changelogs.json"

@@ -1,4 +1,4 @@
-"""Expand a required range history and optional version-specific additions."""
+"""Expand required histories, including empty legacy histories."""
 
 import copy
 
@@ -60,7 +60,7 @@ def test_primary_and_catalog_use_identical_effective_histories(tmp_path, package
     assert config.settings == original
 
 
-@pytest.mark.parametrize("value", [None, {}, "Initial", [], [""], [" "], [1]])
+@pytest.mark.parametrize("value", [None, {}, "Initial", [""], [" "], [1]])
 def test_range_history_requires_nonempty_list_of_nonempty_strings(tmp_path, package_config, value):
     package_config["version_configs"] = {">=0": {"changelog": value}}
     write_json(tmp_path / "demo.json", package_config)
@@ -163,3 +163,18 @@ def test_local_versions_cannot_assign_conflicting_histories_to_one_public_versio
     write_json(tmp_path / "demo.json", package_config)
     with pytest.raises(TaskError, match="Conflicting changelog"):
         collect_changelogs(tmp_path)
+
+
+def test_empty_range_history_is_preserved_for_primary_and_dependencies(tmp_path, package_config):
+    value = configured(package_config)
+    value["version_configs"]["<2"]["changelog"] = []
+    value["version_configs"]["<2"]["fromager_settings"].pop("changelog")
+    path = tmp_path / "demo.json"
+    write_json(path, value)
+    assert validate_file(path) == []
+    expected = {"1.0": [], "1.1": [], "2.0": ["New build", "Range rebuild"]}
+    assert collect_changelogs(tmp_path) == {"demo": expected}
+    config = BuildConfig.load(path, Package("demo", "1.0"))
+    config.render_settings(tmp_path / "demo.yaml", Package("demo", "1.0"), "1.0")
+    assert yaml.safe_load((tmp_path / "demo.yaml").read_text())["changelog"] == expected
+    assert config.settings["changelog"] == expected

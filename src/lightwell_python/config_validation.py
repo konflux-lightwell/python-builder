@@ -505,7 +505,7 @@ def _validate_config_body(config, loc: str, errors: list[str]) -> None:
     if "changelog" not in config:
         errors.append(f"{loc}: missing required field 'changelog'")
     else:
-        _validate_history(config["changelog"], f"{loc}.changelog", errors)
+        _validate_history(config["changelog"], f"{loc}.changelog", errors, allow_empty=True)
 
     # Apart from changelog additions, Fromager settings are passed through.
     if "fromager_settings" in config and not isinstance(config["fromager_settings"], dict):
