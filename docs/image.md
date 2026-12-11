@@ -1,17 +1,20 @@
 # Task execution image
 
-The [Containerfile.cli](../Containerfile.cli) extends a digest-pinned plumbing-builder
-image for Linux x86_64. Publish the result and pass its digest as
-`PYTHON_BUILDER_IMAGE` to the [Tekton tasks](../tekton/tasks/README.md).
+The [Containerfile.cli](../Containerfile.cli) extends a digest-pinned multi-arch
+[python-builder](../Containerfile) image. Publish the result and pass its
+digest as `PYTHON_BUILDER_IMAGE` to the [Tekton tasks](../tekton/tasks/README.md).
+Wheel builds on remote (MPC) platforms base on the matching image variant.
 
 ## Dependencies
 
 | Source | Provides |
 | --- | --- |
-| Plumbing base | CPython 3.12, Fromager, Git, auditwheel, patchelf, native compilers/libraries, and Fromager overrides |
+| Native python-builder base | CPython 3.12, Fromager, Git, auditwheel, patchelf, native compilers/libraries, and Fromager overrides (linux/amd64 and linux/arm64) |
 | `uv.lock` | Task package dependencies, installed in `/opt/lightwell` with `uv sync --locked --no-dev --no-editable` |
 | Pinned Konflux ORAS image | ORAS, `select-oci-auth`, `get-reference-base`, and `yq` |
 | Pinned cosign image | SPDX SBOM attachment client |
+| `dnf install` in Containerfile.cli | `openssh-clients` and `rsync` for MPC remote wheel orchestration |
+| `/etc/passwd` entry for UID 1001 | Lets OpenSSH run as the non-root image user |
 
 The base supplies `/src/venv/bin/python`, `/src/venv/bin/uv`, and settings/plugins
 under `/usr/local/share/fromager/overrides`. Fromager keeps its own environment.
@@ -27,7 +30,7 @@ podman build --platform linux/amd64 --target python-builder \
 ```
 
 To change the base, add
-`--build-arg BUILDER_IMAGE=quay.io/redhat-user-workloads/calunga-tenant/plumbing-builder@sha256:<digest>`.
+`--build-arg BUILDER_IMAGE=quay.io/light-factory/python-builder:latest@sha256:<digest>`.
 The exact default image pins are in Containerfile.cli.
 
 The build checks package dependencies and runs [runtime smoke checks](../tests/check_runtime.py)

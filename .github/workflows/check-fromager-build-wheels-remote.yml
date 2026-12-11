@@ -1,0 +1,35 @@
+name: Validate PR - fromager-build-wheels-remote
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tekton/tasks/python-fromager-build-wheels/0.2/**"
+      - "tekton/tasks/python-fromager-build-wheels-remote/0.1/**"
+      - "task-generator/remote/**"
+      - "hack/generate-fromager-build-wheels-remote.sh"
+      - ".github/workflows/check-fromager-build-wheels-remote.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check-remote:
+    name: Check fromager-build-wheels remote
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: "./task-generator/remote/go.mod"
+      - name: Check fromager-build-wheels-remote is up to date
+        run: |
+          ./hack/generate-fromager-build-wheels-remote.sh
+          if [[ -n $(git status -s) ]]; then
+            echo "python-fromager-build-wheels-remote is not up to date, run ./hack/generate-fromager-build-wheels-remote.sh"
+            git status -s
+            git --no-pager diff
+            exit 1
+          fi

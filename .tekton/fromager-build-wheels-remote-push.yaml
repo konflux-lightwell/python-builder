@@ -1,0 +1,35 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  annotations:
+    build.appstudio.openshift.io/repo: https://github.com/konflux-lightwell/python-builder?rev={{revision}}
+    build.appstudio.redhat.com/commit_sha: '{{revision}}'
+    build.appstudio.redhat.com/target_branch: '{{target_branch}}'
+    pipelinesascode.tekton.dev/cancel-in-progress: "false"
+    pipelinesascode.tekton.dev/max-keep-runs: "3"
+    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "main" && ( "tekton/tasks/python-fromager-build-wheels-remote/0.1/***".pathChanged() || ".tekton/tkn-bundle-oci-ta.yaml".pathChanged() || ".tekton/fromager-build-wheels-remote-push.yaml".pathChanged() )
+  labels:
+    appstudio.openshift.io/application: build-tasks
+    appstudio.openshift.io/component: fromager-build-wheels-remote
+    pipelines.appstudio.openshift.io/type: build
+  name: fromager-build-wheels-remote-on-push
+  namespace: lightwell-catalog-tenant
+spec:
+  params:
+  - name: git-url
+    value: '{{source_url}}'
+  - name: revision
+    value: '{{revision}}'
+  - name: output-image
+    value: quay.io/redhat-user-workloads/lightwell-catalog-tenant/build-tasks/fromager-build-wheels-remote:{{revision}}
+  - name: path-context
+    value: tekton/tasks/python-fromager-build-wheels-remote/0.1
+  pipelineRef:
+    name: tkn-bundle-oci-ta
+  taskRunTemplate:
+    serviceAccountName: build-pipeline-fromager-build-wheels-remote
+  workspaces:
+  - name: git-auth
+    secret:
+      secretName: '{{ git_auth_secret }}'
+status: {}
