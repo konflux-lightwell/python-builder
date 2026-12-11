@@ -131,6 +131,7 @@ def run_fromager(
     jobs: int | None = None,
     constraints_file: Path | None = None,
     hermetic: bool = True,
+    build_extra: list[str] | None = None,
 ) -> None:
     """Bootstrap dependencies, build the resolved order, and repair wheels.
 
@@ -149,12 +150,21 @@ def run_fromager(
         hermetic: Require Fromager network isolation for every build command.
             Fromager's default silently falls back to non-isolated builds when
             its startup probe fails; the explicit flag makes that a hard error.
+        build_extra: Exact companion requirements bootstrapped with the primary
+            so their wheels land in this image. Written to ``build-extra.json``
+            for the wheel check. Empty leaves the image unchanged.
 
     Raises:
         TaskError: A tool fails, the build summary is absent, or wheel repair fails.
         FileExistsError: The output directory already exists.
     """
     output.mkdir(parents=True, exist_ok=False)
+    build_extra = build_extra or []
+    if build_extra:
+        payload = {"package": package.name, "requirements": build_extra}
+        (output / "build-extra.json").write_text(
+            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+        )
     common = _fromager_common_args(settings, overrides, jobs, constraints_file)
     if hermetic:
         # Explicit flag: fromager hard-fails when isolation is unavailable
@@ -164,7 +174,9 @@ def run_fromager(
     # Wheel ZIP timestamps must be at least 1980-01-01, even for reproducible builds.
     env = environment | {"FROMAGER_SDISTS_REPO": str(sdists), "SOURCE_DATE_EPOCH": "315532800"}
     with log_stage("Fromager bootstrap and dependency resolution"):
-        runner.run([*common, "bootstrap", package.requirement, *cache], cwd=output, env=env)
+        runner.run(
+            [*common, "bootstrap", package.requirement, *build_extra, *cache], cwd=output, env=env
+        )
     with log_stage("Fromager build sequence"):
         runner.run(
             [*common, "build-sequence", "work-dir/build-order.json", *cache], cwd=output, env=env
@@ -460,6 +472,9 @@ def collect_artifacts(output: Path, destination: Path) -> None:
     _warn_duplicate_distributions(files)
     files += sorted((output / "sdists-repo/builds").rglob("*.tar.gz"))
     files += sorted(output.glob("build-sequence-summary-*.json"))
+    extra_manifest = output / "build-extra.json"
+    if files and extra_manifest.is_file():
+        files.append(extra_manifest)
     for path in files:
         target = destination / path.name
         if target.exists() and sha256(path) != sha256(target):

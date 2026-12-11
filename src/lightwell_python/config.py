@@ -11,7 +11,9 @@ from typing import Any
 from urllib.parse import quote
 
 import yaml
+from packaging.requirements import Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 from lightwell_python.changelogs import (
@@ -39,6 +41,8 @@ class BuildConfig:
         constraints: Pip-constraints-style PEP 508 requirements applied to every
             Fromager build environment, not just the primary package's own --
             see render_constraints.
+        build_extra: Canonical ``name==version`` companions built and installed
+            with this package. One level; a companion's own list is not followed.
     """
 
     settings: dict[str, Any]
@@ -47,6 +51,7 @@ class BuildConfig:
     allowed: frozenset[str]
     canonical_source: dict[str, Any]
     constraints: list[str]
+    build_extra: list[str]
 
     @classmethod
     def load(cls, path: Path, package: Package) -> BuildConfig:
@@ -99,6 +104,7 @@ class BuildConfig:
             ),
             canonical_source=canonical_source,
             constraints=selected.get("build_constraints", []),
+            build_extra=list(config.get("build_extra", [])),
         )
 
     def environment(self, package: Package, computed: str) -> dict[str, str]:
@@ -165,7 +171,31 @@ class BuildConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
 
-    def render_constraints(self, path: Path) -> Path | None:
+    def companion_constraints(self, packages_dir: Path) -> list[str]:
+        """Load each companion's own ``build_constraints`` for this bootstrap.
+
+        Args:
+            packages_dir: Directory of package build-config JSON files.
+
+        Returns:
+            Constraint lines from the companions, in ``build_extra`` order.
+
+        Raises:
+            TaskError: A pin is not an exact version, or the companion config
+                cannot be loaded for that version.
+        """
+        lines: list[str] = []
+        for requirement in self.build_extra:
+            req = Requirement(requirement)
+            specs = list(req.specifier)
+            if len(specs) != 1 or specs[0].operator != "==":
+                raise TaskError(f"build_extra entry must be an exact pin: {requirement}")
+            path = packages_dir / f"{canonicalize_name(req.name)}.json"
+            companion = BuildConfig.load(path, Package(req.name, specs[0].version))
+            lines.extend(companion.constraints)
+        return lines
+
+    def render_constraints(self, path: Path, extra: list[str] | None = None) -> Path | None:
         """Write a pip-constraints-style file for Fromager's --constraints-file.
 
         Unlike fromager_settings.project_override.update_build_requires, which only
@@ -177,16 +207,39 @@ class BuildConfig:
         Args:
             path: Destination; missing parent directories are created. Left
                 untouched when this build declares no constraints.
+            extra: Companion constraint lines appended after this package's own.
+                An identical line is written once. Distinct lines are kept as
+                stored in the build-config.
 
         Returns:
             path when constraints were written, otherwise None -- the caller
             omits --constraints-file entirely in that case.
         """
-        if not self.constraints:
+        lines = merge_constraint_requirements(self.constraints, extra or [])
+        if not lines:
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(f"{c}\n" for c in self.constraints), encoding="utf-8")
+        path.write_text("".join(f"{c}\n" for c in lines), encoding="utf-8")
         return path
+
+
+def merge_constraint_requirements(primary: list[str], extra: list[str]) -> list[str]:
+    """Append companion constraint lines, dropping exact duplicate text.
+
+    Args:
+        primary: Constraints from the package being built.
+        extra: Constraints from bundled companions.
+
+    Returns:
+        Lines in order, primary first. Each distinct string appears once.
+    """
+    lines: list[str] = []
+    seen: set[str] = set()
+    for line in [*primary, *extra]:
+        if line not in seen:
+            seen.add(line)
+            lines.append(line)
+    return lines
 
 
 def expand(value: str, package: Package, computed: str) -> str:

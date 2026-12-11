@@ -660,6 +660,30 @@ def test_run_fromager_passes_constraints_file_to_bootstrap_and_build_sequence(tm
         assert args[idx + 1] == str(constraints)
 
 
+def test_run_fromager_bootstraps_build_extra_and_records_it(tmp_path, make_wheel):
+    (tmp_path / "sdists").mkdir()
+    runner = wheel_builder(make_wheel)
+    run_fromager(
+        runner,
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+        build_extra=["anthropic==2.8.0"],
+    )
+    bootstrap = next(args for args, _ in runner.calls if "bootstrap" in args)
+    assert bootstrap[bootstrap.index("bootstrap") + 1] == "demo==1.0"
+    assert bootstrap[bootstrap.index("bootstrap") + 2] == "anthropic==2.8.0"
+    manifest = json.loads((tmp_path / "output/build-extra.json").read_text())
+    assert manifest == {"package": "demo", "requirements": ["anthropic==2.8.0"]}
+    staged = tmp_path / "staged"
+    collect_artifacts(tmp_path / "output", staged)
+    assert json.loads((staged / "build-extra.json").read_text())["requirements"] == [
+        "anthropic==2.8.0"
+    ]
+
+
 def test_run_fromager_omits_constraints_file_when_not_given(tmp_path, make_wheel):
     (tmp_path / "sdists").mkdir()
     runner = wheel_builder(make_wheel)
