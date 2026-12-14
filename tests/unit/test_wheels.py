@@ -1456,3 +1456,165 @@ def test_run_fromager_checkout_requires_network_isolation(tmp_path, make_wheel):
     for args in step_calls:
         assert "--network-isolation" in args
         assert args.index("--network-isolation") < args.index("step")
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_repair_leaves_cached_wheels_byte_identical(tmp_path, make_wheel):
+    # LWLP-7394: rewriting a reused wheel changes its sha256 under an unchanged filename.
+    built = make_wheel(tmp_path)
+    cached = make_wheel(tmp_path, "2.0", name="dep", native=True)
+    cached_before = _sha(cached)
+    built_before = _sha(built)
+    shown = []
+
+    def inspect(args, kwargs):
+        shown.append(args[2])
+        return "system-provided shared libraries: libc.so.6 with versions {'GLIBC_2.17'}"
+
+    repair_wheels(FakeRunner(inspect), tmp_path, {}, cached=[cached])
+
+    assert _sha(cached) == cached_before
+    assert _sha(built) != built_before  # newly built wheels are still prepared
+    assert str(cached) not in shown
+
+
+def test_repair_without_cached_set_still_processes_every_wheel(tmp_path, make_wheel):
+    wheel = make_wheel(tmp_path, "2.0", name="dep", native=True)
+    before = _sha(wheel)
+    repair_wheels(
+        FakeRunner(lambda a, k: "system-provided shared libraries: libc.so.6"), tmp_path, {}
+    )
+    assert _sha(wheel) != before
+
+
+def test_repair_does_not_auditwheel_a_cached_native_wheel(tmp_path, make_wheel):
+    wheel = make_wheel(tmp_path, "2.0", name="dep", native=True)
+    target = wheel.with_name(wheel.name.replace("manylinux_2_28_x86_64", "linux_x86_64"))
+    wheel.rename(target)
+    runner = FakeRunner()
+    repair_wheels(runner, tmp_path, {}, cached=[target])
+    assert runner.calls == []
+
+
+def _write_summary(path, entries):
+    write_json(path, entries)
+    return path
+
+
+def test_cached_wheels_matches_skipped_and_prebuilt_entries(tmp_path, make_wheel):
+    from lightwell_python.build import cached_wheels
+
+    built = make_wheel(tmp_path, "1.0")
+    prebuilt = make_wheel(tmp_path, "2.0", name="dep")
+    skipped = make_wheel(tmp_path, "3.0", name="other_pkg")
+    summary = _write_summary(
+        tmp_path / "summary.json",
+        [
+            {"name": "demo", "version": "1.0", "prebuilt": False, "skipped": False},
+            {"name": "dep", "version": "2.0", "prebuilt": True},
+            {"name": "Other.Pkg", "version": "3.0", "skipped": True},
+        ],
+    )
+    assert cached_wheels(summary, tmp_path) == sorted([prebuilt, skipped])
+    assert built not in cached_wheels(summary, tmp_path)
+
+
+def test_cached_wheels_prefers_a_source_build_over_a_cache_entry(tmp_path, make_wheel):
+    from lightwell_python.build import cached_wheels
+
+    make_wheel(tmp_path, "1.0")
+    summary = _write_summary(
+        tmp_path / "summary.json",
+        [
+            {"name": "demo", "version": "1.0", "prebuilt": True},
+            {"name": "demo", "version": "1.0", "prebuilt": False, "skipped": False},
+        ],
+    )
+    assert cached_wheels(summary, tmp_path) == []
+
+
+def test_cached_wheels_closed_summary_treats_unlisted_wheels_as_cached(tmp_path, make_wheel):
+    from lightwell_python.build import cached_wheels
+
+    make_wheel(tmp_path, "1.0")
+    dep = make_wheel(tmp_path, "2.0", name="dep")
+    summary = _write_summary(
+        tmp_path / "summary.json", [{"name": "demo", "version": "1.0", "prebuilt": False}]
+    )
+    assert cached_wheels(summary, tmp_path) == []
+    assert cached_wheels(summary, tmp_path, only_listed_are_built=True) == [dep]
+
+
+def test_cached_wheels_rejects_a_malformed_summary(tmp_path):
+    from lightwell_python.build import cached_wheels
+
+    summary = _write_summary(tmp_path / "summary.json", {"not": "a list"})
+    with pytest.raises(TaskError, match="list of objects"):
+        cached_wheels(summary, tmp_path)
+
+
+def test_run_fromager_keeps_cached_dependency_wheel_unchanged(tmp_path, make_wheel):
+    (tmp_path / "sdists").mkdir()
+    digests = {}
+
+    def build(args, kwargs):
+        if args[0] == "fromager" and "build-sequence" in args:
+            output = kwargs["cwd"]
+            downloads = output / "wheels-repo/downloads"
+            make_wheel(downloads)
+            dep = make_wheel(downloads, "2.0", name="dep", native=True)
+            digests["dep"] = _sha(dep)
+            write_json(
+                output / "work-dir/build-sequence-summary.json",
+                [
+                    {"name": "demo", "version": "1.0+rhlw.1", "prebuilt": False},
+                    {"name": "dep", "version": "2.0", "prebuilt": True},
+                ],
+            )
+
+    def respond(args, kwargs):
+        build(args, kwargs)
+        return "system-provided shared libraries: libc.so.6"
+
+    run_fromager(
+        FakeRunner(respond),
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+    )
+    downloads = tmp_path / "output/wheels-repo/downloads"
+    assert _sha(next(downloads.glob("dep-*.whl"))) == digests["dep"]
+
+
+def test_run_fromager_checkout_keeps_cached_dependency_wheel_unchanged(tmp_path, make_wheel):
+    digests = {}
+
+    def step(args, kwargs):
+        if "step" not in args:
+            return ""
+        phase = args[args.index("step") + 1]
+        if phase == "prepare-build":
+            dep = make_wheel(kwargs["cwd"] / "wheels-repo/downloads", "2.0", name="dep")
+            digests["dep"] = _sha(dep)
+        if phase == "build-wheel":
+            make_wheel(kwargs["cwd"] / "wheels-repo/build")
+        return ""
+
+    inner = _stage_checkout(tmp_path, "demo-1.0+rhlw.1")
+    run_fromager_checkout(
+        FakeRunner(step),
+        tmp_path / "output",
+        inner,
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        "1.0+rhlw.1",
+        {},
+    )
+    downloads = tmp_path / "output/wheels-repo/downloads"
+    assert _sha(next(downloads.glob("dep-*.whl"))) == digests["dep"]
+    assert list(downloads.glob("demo-*.whl"))

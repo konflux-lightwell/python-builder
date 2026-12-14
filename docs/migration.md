@@ -48,6 +48,9 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   with upstream and computed versions. Fromager runs bootstrap and build-sequence.
 - Native x86_64 wheels undergo auditwheel repair; SPDX SBOMs gain system dependencies
   and wheel filenames. The published artifact includes the dependency closure.
+- Wheels reused from the wheel cache (marked skipped/prebuilt in the build summary, or,
+  for a checkout build, not named in its summary) are never repaired or rewritten, so
+  each keeps the sha256 it was published with. Only wheels built in the run are repaired.
 - With `AI_ASSISTED=true`, the attached SBOM copy gets one document-level SPDX 2.3
   annotation that lists `AI_MODELS`. Embedded wheel SBOMs are never modified.
 - Sdist normalization preserves acquired origin evidence and records input/output
