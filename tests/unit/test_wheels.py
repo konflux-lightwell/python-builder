@@ -1494,9 +1494,12 @@ def test_repair_does_not_auditwheel_a_cached_native_wheel(tmp_path, make_wheel):
     wheel = make_wheel(tmp_path, "2.0", name="dep", native=True)
     target = wheel.with_name(wheel.name.replace("manylinux_2_28_x86_64", "linux_x86_64"))
     wheel.rename(target)
+    before = target.read_bytes()
     runner = FakeRunner()
     repair_wheels(runner, tmp_path, {}, cached=[target])
+    # By design: byte identity beats platform-tag hygiene for a wheel that was already published.
     assert runner.calls == []
+    assert target.read_bytes() == before
 
 
 def _write_summary(path, entries):
@@ -1515,7 +1518,7 @@ def test_cached_wheels_matches_skipped_and_prebuilt_entries(tmp_path, make_wheel
         [
             {"name": "demo", "version": "1.0", "prebuilt": False, "skipped": False},
             {"name": "dep", "version": "2.0", "prebuilt": True},
-            {"name": "Other.Pkg", "version": "3.0", "skipped": True},
+            {"name": "Other.Pkg", "version": "3.0", "prebuilt": False, "skipped": True},
         ],
     )
     assert cached_wheels(summary, tmp_path) == sorted([prebuilt, skipped])
@@ -1618,3 +1621,126 @@ def test_run_fromager_checkout_keeps_cached_dependency_wheel_unchanged(tmp_path,
     downloads = tmp_path / "output/wheels-repo/downloads"
     assert _sha(next(downloads.glob("dep-*.whl"))) == digests["dep"]
     assert list(downloads.glob("demo-*.whl"))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"dist": "demo", "version": "1.0", "prebuilt": True},  # unknown name key
+        {"name": "demo", "req_version": "1.0", "prebuilt": True},  # unknown version key
+        {"name": "demo", "version": "1.0"},  # no prebuilt marker
+        {"name": "demo", "version": "1.0", "prebuilt": "yes"},  # not a boolean
+        {"name": "demo", "version": "1.0", "prebuilt": False, "skipped": "no"},
+        {"name": "demo", "version": 1.0, "prebuilt": True},  # not a string
+        {"name": "demo", "version": "not-a-version", "prebuilt": True},
+    ],
+)
+def test_cached_wheels_rejects_an_unrecognized_summary_entry(tmp_path, make_wheel, entry):
+    """An entry the classifier cannot read must fail the build, not skip a wheel silently."""
+    from lightwell_python.build import cached_wheels
+
+    make_wheel(tmp_path, "1.0")
+    summary = _write_summary(tmp_path / "summary.json", [entry])
+    with pytest.raises(TaskError, match="build summary entry 0|Invalid version"):
+        cached_wheels(summary, tmp_path)
+
+
+def test_cached_wheels_matches_fromager_summary_schema(tmp_path, make_wheel):
+    """Entries as written by Fromager 0.105 ``BuildSequenceEntry`` (asdict) are accepted."""
+    from lightwell_python.build import cached_wheels
+
+    dep = make_wheel(tmp_path, "2.0", name="dep")
+    make_wheel(tmp_path, "1.0")
+    summary = _write_summary(
+        tmp_path / "summary.json",
+        [
+            {
+                "name": "demo",
+                "version": "1.0",
+                "prebuilt": False,
+                "download_url": "https://pypi.test/demo-1.0.tar.gz",
+                "wheel_filename": "/work/wheels-repo/downloads/demo-1.0-py3-none-any.whl",
+                "skipped": False,
+            },
+            {
+                "name": "dep",
+                "version": "2.0",
+                "prebuilt": True,
+                "download_url": "https://cache.test/dep-2.0-py3-none-any.whl",
+                "wheel_filename": "/work/wheels-repo/downloads/dep-2.0-py3-none-any.whl",
+                "skipped": False,
+            },
+        ],
+    )
+    assert cached_wheels(summary, tmp_path) == [dep]
+
+
+def test_cached_wheels_logs_which_wheels_and_why(tmp_path, make_wheel, caplog):
+    from lightwell_python.build import cached_wheels
+
+    make_wheel(tmp_path, "2.0", name="dep")
+    make_wheel(tmp_path, "3.0", name="other")
+    summary = _write_summary(
+        tmp_path / "summary.json",
+        [
+            {"name": "dep", "version": "2.0", "prebuilt": True},
+            {"name": "other", "version": "3.0", "prebuilt": False, "skipped": True},
+        ],
+    )
+    caplog.set_level("INFO")
+    cached_wheels(summary, tmp_path)
+    assert any("dep-2.0" in m and "prebuilt" in m for m in caplog.messages)
+    assert any("other-3.0" in m and "skipped" in m for m in caplog.messages)
+
+
+def test_cached_wheels_never_classifies_a_known_built_wheel_as_cached(tmp_path, make_wheel):
+    from lightwell_python.build import cached_wheels
+
+    built = make_wheel(tmp_path, "2.0", name="dep")
+    summary = _write_summary(
+        tmp_path / "summary.json", [{"name": "demo", "version": "1.0", "prebuilt": False}]
+    )
+    assert cached_wheels(summary, tmp_path, only_listed_are_built=True) == [built]
+    assert cached_wheels(summary, tmp_path, only_listed_are_built=True, built={built.name}) == []
+
+
+def test_run_fromager_checkout_still_repairs_a_dependency_it_built_from_source(
+    tmp_path, make_wheel
+):
+    """A wheel Fromager leaves in the build directory is built here, so it is never skipped."""
+    digests = {}
+
+    def step(args, kwargs):
+        if "step" in args and args[args.index("step") + 1] == "build-wheel":
+            make_wheel(kwargs["cwd"] / "wheels-repo/build")
+            dep = make_wheel(kwargs["cwd"] / "wheels-repo/build", "2.0", name="dep")
+            digests["dep"] = _sha(dep)
+        return "system-provided shared libraries: libc.so.6"
+
+    inner = _stage_checkout(tmp_path, "demo-1.0+rhlw.1")
+    run_fromager_checkout(
+        FakeRunner(step),
+        tmp_path / "output",
+        inner,
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        "1.0+rhlw.1",
+        {},
+    )
+    downloads = tmp_path / "output/wheels-repo/downloads"
+    assert _sha(next(downloads.glob("dep-*.whl"))) != digests["dep"]  # patched, not skipped
+
+
+def test_repair_leaves_a_cached_wheel_with_directory_record_entries_unchanged(tmp_path):
+    """Old-builder wheels list directories in RECORD; they were already published, so keep them."""
+    wheel = tmp_path / "legacy-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("legacy/", "")
+        archive.writestr("legacy/__init__.py", "x = 1\n")
+        archive.writestr("legacy-1.0.dist-info/METADATA", "Name: legacy\nVersion: 1.0\n")
+        archive.writestr(
+            "legacy-1.0.dist-info/RECORD", "legacy/,,\nlegacy-1.0.dist-info/RECORD,,\n"
+        )
+    before = wheel.read_bytes()
+    repair_wheels(FakeRunner(), tmp_path, {}, cached=[wheel])
+    assert wheel.read_bytes() == before
