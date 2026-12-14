@@ -332,8 +332,8 @@ def cached_wheels(
     reused -= produced
     found = []
     for wheel in sorted(wheels.glob("*.whl")):
-        name, version, _, _ = parse_wheel_filename(wheel.name)
-        key = (name, version)
+        wheel_name, wheel_version, _, _ = parse_wheel_filename(wheel.name)
+        key = (wheel_name, wheel_version)
         if key in reused or (only_listed_are_built and key not in produced):
             found.append(wheel)
     return found
