@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from lightwell_python.build_summary import write_checkout_build_summary
 from lightwell_python.runtime import Package, Runner, TaskError, log_stage, read_json, sha256
@@ -279,25 +279,36 @@ def run_fromager_checkout(
     wheels_build_dir = output / "wheels-repo/build"
     wheels = output / "wheels-repo/downloads"
     wheels.mkdir(parents=True, exist_ok=True)
+    built = {wheel.name for wheel in wheels_build_dir.glob("*.whl")}
     for wheel in sorted(wheels_build_dir.glob("*.whl")):
         shutil.move(str(wheel), wheels / wheel.name)
     if not any(wheels.glob("*.whl")):
         raise TaskError("Fromager produced no wheel")
     summary = output / f"build-sequence-summary-{package.name}.json"
     write_checkout_build_summary(summary, package.name, computed)
-    # The synthesized summary lists only the primary this step built. Every other wheel in
-    # the download directory was resolved from the cache and must keep its published bytes.
-    cached = cached_wheels(summary, wheels, only_listed_are_built=True)
+    # ``step`` builds exactly the one distribution it is given and installs build dependencies
+    # from the wheel server, so the synthesized summary names the only wheel built from source.
+    # Anything Fromager left in the build directory counts as built as well, so a wheel built
+    # here is never skipped by mistake; every remaining wheel was resolved from the cache and
+    # must keep its published bytes.
+    cached = cached_wheels(summary, wheels, only_listed_are_built=True, built=built)
     _repair_output_wheels(runner, wheels, env, cached=cached)
 
 
 def cached_wheels(
-    summary: Path, wheels: Path, *, only_listed_are_built: bool = False
+    summary: Path,
+    wheels: Path,
+    *,
+    only_listed_are_built: bool = False,
+    built: Collection[str] = (),
 ) -> list[Path]:
-    """List wheels in ``wheels`` that the build sequence reused from the wheel cache.
+    """List wheels in ``wheels`` that the build reused from the wheel cache.
 
-    A name/version pair built from source takes precedence over a cached entry,
-    matching ``build_manifest``.
+    Fromager's summary entries (0.105, ``BuildSequenceEntry``) always carry ``name``,
+    ``version``, ``prebuilt`` and ``skipped``. ``prebuilt`` marks a prebuilt wheel and
+    ``skipped`` an already existing one; both mean the wheel was not built here. A
+    name/version pair built from source takes precedence over a cached entry, matching
+    ``build_manifest``.
 
     Args:
         summary: Fromager ``build-sequence-summary.json`` (a list of entries).
@@ -306,35 +317,59 @@ def cached_wheels(
             synthesized checkout summary), so any wheel it does not name was
             resolved from the cache. Otherwise only entries marked skipped or
             prebuilt count as cached.
+        built: Filenames this run is known to have built (for example those found in
+            Fromager's build directory). They are never classified as cached, so a
+            wheel built from source is repaired even if the summary does not name it.
 
     Returns:
-        Wheels reused from the cache: marked skipped/prebuilt and never built from
-        source, or, with ``only_listed_are_built``, not named as built.
+        Wheels reused from the cache. Each is logged with the reason it was classified.
 
     Raises:
-        TaskError: The summary is not a list of objects.
+        TaskError: The summary is not a list of objects, or an entry does not have the
+            schema above. An unrecognized entry would otherwise be skipped silently and
+            leave a cached wheel to be rewritten.
     """
     entries = read_json(summary)
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise TaskError(f"Build summary must be a list of objects: {summary.name}")
     produced: set[tuple[str, Version]] = set()
-    reused: set[tuple[str, Version]] = set()
-    for entry in entries:
-        name = entry.get("name") or entry.get("dist") or entry.get("dist_name")
-        version = str(entry.get("version") or entry.get("req_version") or "").strip()
-        if not isinstance(name, str) or not name or not version:
-            continue
-        key = (canonicalize_name(name), Version(version))
-        if entry.get("skipped", False) or entry.get("prebuilt", False):
-            reused.add(key)
+    reused: dict[tuple[str, Version], str] = {}
+    for index, entry in enumerate(entries):
+        name, version = entry.get("name"), entry.get("version")
+        prebuilt, skipped = entry.get("prebuilt"), entry.get("skipped", False)
+        if (
+            not isinstance(name, str)
+            or not name
+            or not isinstance(version, str)
+            or not version
+            or not isinstance(prebuilt, bool)
+            or not isinstance(skipped, bool)
+        ):
+            raise TaskError(
+                f"Unrecognized build summary entry {index} in {summary.name}: expected "
+                f"name, version, prebuilt and optional skipped, got keys {sorted(entry)}"
+            )
+        try:
+            key = (canonicalize_name(name), Version(version))
+        except InvalidVersion as err:
+            raise TaskError(
+                f"Invalid version {version!r} in build summary entry {index}: {summary.name}"
+            ) from err
+        if prebuilt or skipped:
+            reused[key] = "prebuilt" if prebuilt else "skipped: wheel already present"
         else:
             produced.add(key)
-    reused -= produced
     found = []
     for wheel in sorted(wheels.glob("*.whl")):
         wheel_name, wheel_version, _, _ = parse_wheel_filename(wheel.name)
         key = (wheel_name, wheel_version)
-        if key in reused or (only_listed_are_built and key not in produced):
+        if wheel.name in built or key in produced:
+            continue
+        reason = reused.get(key)
+        if reason is None and only_listed_are_built:
+            reason = "not built in this run"
+        if reason is not None:
+            LOG.info("Reusing cached wheel unchanged: %s (%s)", wheel.name, reason)
             found.append(wheel)
     return found
 
