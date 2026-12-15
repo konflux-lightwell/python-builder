@@ -22,7 +22,7 @@
       "datasourceTemplate": "rust-version",
       "versioningTemplate": "semver",
       "managerFilePatterns": [
-        "^Containerfile$"
+        "/^Containerfile$/"
       ]
     }
   ],
