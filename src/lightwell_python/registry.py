@@ -192,7 +192,18 @@ class Registry:
             args += ["--annotation", f"{key}={value}"]
         with self.auth(image) as auth:
             config = auth.parent / "oci-config.json"
-            write_json(config, {"os": "linux", "architecture": architecture()})
+            # A schema-valid minimal image config: registries (Quay) reject
+            # pushes whose config misses required properties — rootfs with
+            # type and diff_ids — even for artifact manifests that only use
+            # the config to carry the build platform for index inference.
+            write_json(
+                config,
+                {
+                    "os": "linux",
+                    "architecture": architecture(),
+                    "rootfs": {"type": "layers", "diff_ids": []},
+                },
+            )
             manifest = auth.parent / "manifest.json"
             self.runner.run(
                 [

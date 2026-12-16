@@ -116,7 +116,13 @@ def test_push_stamps_platform_in_oci_config(tmp_path, monkeypatch, machine, arch
     import hashlib
 
     assert reference == "localhost:5000/org/repo@sha256:" + hashlib.sha256(b"manifest").hexdigest()
-    assert captured["config"] == {"os": "linux", "architecture": architecture_name}
+    # Schema-valid minimal image config (Quay rejects pushes whose config
+    # misses rootfs): the platform fields drive index inference.
+    assert captured["config"] == {
+        "os": "linux",
+        "architecture": architecture_name,
+        "rootfs": {"type": "layers", "diff_ids": []},
+    }
     assert captured["media_type"] == "application/vnd.oci.image.config.v1+json"
     assert captured["files"] == ["wheel.whl"]
     assert not captured["path"].exists()
