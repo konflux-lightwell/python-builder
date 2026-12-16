@@ -8,16 +8,21 @@ import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Collection, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
-from packaging.version import InvalidVersion, Version
+from packaging.utils import parse_sdist_filename, parse_wheel_filename
+from packaging.version import Version
 
 from lightwell_python.build_summary import write_checkout_build_summary
-from lightwell_python.runtime import Package, Runner, TaskError, log_stage, read_json, sha256
-from lightwell_python.wheel_metadata import normalize_wheel_record, patch_wheel, system_libraries
+from lightwell_python.runtime import Package, Runner, TaskError, log_stage, sha256
+from lightwell_python.wheel_metadata import (
+    already_patched,
+    normalize_wheel_record,
+    patch_wheel,
+    system_libraries,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -102,26 +107,20 @@ def _fromager_common_args(
     return common
 
 
-def _repair_output_wheels(
-    runner: Runner,
-    wheels: Path,
-    environment: dict[str, str],
-    cached: Collection[Path] = (),
-) -> None:
+def _repair_output_wheels(runner: Runner, wheels: Path, environment: dict[str, str]) -> None:
     """Repair native wheels and update embedded SBOMs under a shared log stage.
 
     Args:
         runner: Adapter for auditwheel repair/show commands.
         wheels: Fromager wheel download directory, modified in place.
         environment: Backend environment inherited by auditwheel.
-        cached: Wheels reused unchanged from the wheel cache; never rewritten.
 
     Raises:
         TaskError: Shared-library basenames conflict, auditwheel fails, or wheel
             metadata cannot be rewritten safely.
     """
     with log_stage("Repair native wheels and update embedded SBOMs"):
-        repair_wheels(runner, wheels, environment, cached=cached)
+        repair_wheels(runner, wheels, environment)
 
 
 def run_fromager(
@@ -179,8 +178,7 @@ def run_fromager(
     if not summary.is_file():
         raise TaskError("Fromager did not produce a build sequence summary")
     shutil.copyfile(summary, output / f"build-sequence-summary-{package.name}.json")
-    wheels = output / "wheels-repo/downloads"
-    _repair_output_wheels(runner, wheels, env, cached=cached_wheels(summary, wheels))
+    _repair_output_wheels(runner, output / "wheels-repo/downloads", env)
 
 
 def run_fromager_checkout(
@@ -279,129 +277,42 @@ def run_fromager_checkout(
     wheels_build_dir = output / "wheels-repo/build"
     wheels = output / "wheels-repo/downloads"
     wheels.mkdir(parents=True, exist_ok=True)
-    built = {wheel.name for wheel in wheels_build_dir.glob("*.whl")}
     for wheel in sorted(wheels_build_dir.glob("*.whl")):
         shutil.move(str(wheel), wheels / wheel.name)
     if not any(wheels.glob("*.whl")):
         raise TaskError("Fromager produced no wheel")
-    summary = output / f"build-sequence-summary-{package.name}.json"
-    write_checkout_build_summary(summary, package.name, computed)
-    # ``step`` builds exactly the one distribution it is given and installs build dependencies
-    # from the wheel server, so the synthesized summary names the only wheel built from source.
-    # Anything Fromager left in the build directory counts as built as well, so a wheel built
-    # here is never skipped by mistake; every remaining wheel was resolved from the cache and
-    # must keep its published bytes.
-    cached = cached_wheels(summary, wheels, only_listed_are_built=True, built=built)
-    _repair_output_wheels(runner, wheels, env, cached=cached)
+    write_checkout_build_summary(
+        output / f"build-sequence-summary-{package.name}.json", package.name, computed
+    )
+    _repair_output_wheels(runner, wheels, env)
 
 
-def cached_wheels(
-    summary: Path,
-    wheels: Path,
-    *,
-    only_listed_are_built: bool = False,
-    built: Collection[str] = (),
-) -> list[Path]:
-    """List wheels in ``wheels`` that the build reused from the wheel cache.
-
-    Fromager's summary entries (0.105, ``BuildSequenceEntry``) always carry ``name``,
-    ``version``, ``prebuilt`` and ``skipped``. ``prebuilt`` marks a prebuilt wheel and
-    ``skipped`` an already existing one; both mean the wheel was not built here. A
-    name/version pair built from source takes precedence over a cached entry, matching
-    ``build_manifest``.
-
-    Args:
-        summary: Fromager ``build-sequence-summary.json`` (a list of entries).
-        wheels: Fromager wheel download directory.
-        only_listed_are_built: The summary lists exactly what this run built (the
-            synthesized checkout summary), so any wheel it does not name was
-            resolved from the cache. Otherwise only entries marked skipped or
-            prebuilt count as cached.
-        built: Filenames this run is known to have built (for example those found in
-            Fromager's build directory). They are never classified as cached, so a
-            wheel built from source is repaired even if the summary does not name it.
-
-    Returns:
-        Wheels reused from the cache. Each is logged with the reason it was classified.
-
-    Raises:
-        TaskError: The summary is not a list of objects, or an entry does not have the
-            schema above. An unrecognized entry would otherwise be skipped silently and
-            leave a cached wheel to be rewritten.
-    """
-    entries = read_json(summary)
-    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
-        raise TaskError(f"Build summary must be a list of objects: {summary.name}")
-    produced: set[tuple[str, Version]] = set()
-    reused: dict[tuple[str, Version], str] = {}
-    for index, entry in enumerate(entries):
-        name, version = entry.get("name"), entry.get("version")
-        prebuilt, skipped = entry.get("prebuilt"), entry.get("skipped", False)
-        if (
-            not isinstance(name, str)
-            or not name
-            or not isinstance(version, str)
-            or not version
-            or not isinstance(prebuilt, bool)
-            or not isinstance(skipped, bool)
-        ):
-            raise TaskError(
-                f"Unrecognized build summary entry {index} in {summary.name}: expected "
-                f"name, version, prebuilt and optional skipped, got keys {sorted(entry)}"
-            )
-        try:
-            key = (canonicalize_name(name), Version(version))
-        except InvalidVersion as err:
-            raise TaskError(
-                f"Invalid version {version!r} in build summary entry {index}: {summary.name}"
-            ) from err
-        if prebuilt or skipped:
-            reused[key] = "prebuilt" if prebuilt else "skipped: wheel already present"
-        else:
-            produced.add(key)
-    found = []
-    for wheel in sorted(wheels.glob("*.whl")):
-        wheel_name, wheel_version, _, _ = parse_wheel_filename(wheel.name)
-        key = (wheel_name, wheel_version)
-        if wheel.name in built or key in produced:
-            continue
-        reason = reused.get(key)
-        if reason is None and only_listed_are_built:
-            reason = "not built in this run"
-        if reason is not None:
-            LOG.info("Reusing cached wheel unchanged: %s (%s)", wheel.name, reason)
-            found.append(wheel)
-    return found
-
-
-def repair_wheels(
-    runner: Runner,
-    wheels: Path,
-    environment: dict[str, str],
-    cached: Collection[Path] = (),
-) -> None:
+def repair_wheels(runner: Runner, wheels: Path, environment: dict[str, str]) -> None:
     """Repair native Linux wheels and update publishable wheel SBOMs.
 
     Normalize legacy RECORDs only before auditwheel repair or inspection. Wheels
     selected for neither native repair nor publication are left untouched, as are
-    wheels in ``cached``: they were published by an earlier build, so rewriting them
-    (even without changing any file) alters their bytes under the same filename.
+    wheels that already carry the patched-SBOM marker (``already_patched``), such
+    as wheel-cache hits: rewriting them would change their sha256.
 
     Args:
         runner: Adapter for auditwheel repair/show commands.
         wheels: Fromager wheel download directory, modified in place.
         environment: Backend environment inherited by auditwheel.
-        cached: Wheels reused from the wheel cache; skipped entirely.
 
     Raises:
         TaskError: auditwheel fails (including when a wheel needs a shared
             library whose basename differs between wheels) or wheel metadata
             cannot be rewritten safely.
     """
-    reused = {path.resolve() for path in cached}
+    reused = {wheel for wheel in wheels.glob("*.whl") if already_patched(wheel)}
     if reused:
-        LOG.info("Leaving %d wheel(s) reused from the wheel cache unchanged", len(reused))
-    native = [w for w in sorted(wheels.glob("*linux_x86_64.whl")) if w.resolve() not in reused]
+        LOG.info(
+            "Leaving %d already-patched wheel(s) unchanged: %s",
+            len(reused),
+            ", ".join(sorted(wheel.name for wheel in reused)),
+        )
+    native = sorted(w for w in wheels.glob("*linux_x86_64.whl") if w not in reused)
     LOG.info("Native wheels requiring repair: %d", len(native))
     if native:
         with tempfile.TemporaryDirectory(prefix="lightwell-libs-") as directory:
@@ -426,7 +337,7 @@ def repair_wheels(
     publishable_wheels = [
         wheel
         for wheel in sorted(wheels.glob("*.whl"))
-        if publishable(wheel) and wheel.resolve() not in reused
+        if wheel not in reused and publishable(wheel)
     ]
     LOG.info("Wheels to process for publication: %d", len(publishable_wheels))
     for index, wheel in enumerate(publishable_wheels, start=1):

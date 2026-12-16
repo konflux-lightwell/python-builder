@@ -204,6 +204,37 @@ def normalize_wheel_record(path: Path) -> None:
             corrected_wheel.replace(path)
 
 
+def already_patched(path: Path) -> bool:
+    """Report whether a wheel already carries this pipeline's SBOM rewrite.
+
+    ``patch_wheel`` renames the Fromager SPDX SBOM to ``redhat.spdx.json`` and
+    drops every CycloneDX SBOM, so a wheel with that exact shape (and no Fromager
+    SBOM) was processed earlier, e.g. a wheel fetched from the wheel cache. Such a
+    wheel must be published byte-for-byte: rewriting it again changes its sha256.
+
+    Structurally unreadable wheels return False so the normal repair path reports
+    the error as it always has.
+
+    Args:
+        path: Wheel file to inspect.
+
+    Returns:
+        True only when ``redhat.spdx.json`` exists and neither a Fromager SBOM nor
+        a CycloneDX SBOM remains under the root ``sboms/`` directory.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            sboms = f"{_dist_info_directory(archive)}/sboms/"
+            names = {name for name in archive.namelist() if name.startswith(sboms)}
+    except (TaskError, zipfile.BadZipFile):
+        return False
+    return (
+        f"{sboms}redhat.spdx.json" in names
+        and f"{sboms}fromager.spdx.json" not in names
+        and not any(name.endswith(".cdx.json") for name in names)
+    )
+
+
 def patch_wheel(path: Path, libraries: dict[str, list[str]] | None = None) -> None:
     """Update embedded SBOMs and regenerate the wheel's CSV RECORD.
 
