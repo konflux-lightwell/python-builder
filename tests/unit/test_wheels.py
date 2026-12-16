@@ -1604,3 +1604,77 @@ def test_run_fromager_checkout_patches_built_wheel_and_keeps_cached(tmp_path, ma
     )
     assert state["cached"].read_bytes() == state["before"]
     assert already_patched(next((output / "wheels-repo/downloads").glob("demo-*.whl")))
+
+
+def test_repair_rejects_built_wheel_that_ships_the_marker(tmp_path, make_wheel):
+    wheel = _patched(tmp_path, make_wheel)
+    with pytest.raises(TaskError, match="built from source"):
+        repair_wheels(FakeRunner(), tmp_path, {}, built={wheel.name})
+
+
+def test_run_fromager_rejects_source_built_wheel_shipping_the_marker(tmp_path, make_wheel):
+    (tmp_path / "sdists").mkdir()
+
+    def build(args, kwargs):
+        if "build-sequence" in args:
+            output = kwargs["cwd"]
+            downloads = output / "wheels-repo/downloads"
+            # Cache hit: already patched, no sdist built for it.
+            _patched(downloads, make_wheel, name="dep", version="1.0")
+            # Source build whose upstream sdist shipped redhat.spdx.json.
+            _patched(downloads, make_wheel, name="demo", version="1.0")
+            _all_skipped_summary(output, "dep", "demo")
+            builds = Path(kwargs["env"]["FROMAGER_SDISTS_REPO"]) / "builds"
+            builds.mkdir()
+            (builds / "demo-1.0.tar.gz").write_bytes(b"built")
+
+    with pytest.raises(TaskError, match="demo-1.0-py3-none-any.whl"):
+        run_fromager(
+            FakeRunner(build),
+            tmp_path / "output",
+            tmp_path / "sdists",
+            tmp_path / "settings",
+            Package("demo", "1.0"),
+            {},
+        )
+
+
+def test_run_fromager_ignores_sdists_that_existed_before_the_run(tmp_path, make_wheel):
+    builds = tmp_path / "sdists/builds"
+    builds.mkdir(parents=True)
+    (builds / "dep-1.0.tar.gz").write_bytes(b"old")
+
+    def build(args, kwargs):
+        if "build-sequence" in args:
+            output = kwargs["cwd"]
+            _patched(output / "wheels-repo/downloads", make_wheel, name="dep", version="1.0")
+            make_wheel(output / "wheels-repo/downloads", version="1.0", name="demo")
+            _all_skipped_summary(output, "dep", "demo")
+
+    run_fromager(
+        FakeRunner(build),
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+    )
+
+
+def test_run_fromager_checkout_rejects_built_wheel_shipping_the_marker(tmp_path, make_wheel):
+    inner = _stage_checkout(tmp_path, "demo-1.0+rhlw.1")
+
+    def build(args, kwargs):
+        if "step" in args and args[args.index("step") + 1] == "build-wheel":
+            _patched(kwargs["cwd"] / "wheels-repo/build", make_wheel)
+
+    with pytest.raises(TaskError, match="built from source"):
+        run_fromager_checkout(
+            FakeRunner(build),
+            tmp_path / "output",
+            inner,
+            tmp_path / "settings",
+            Package("demo", "1.0"),
+            "1.0+rhlw.1",
+            {},
+        )
