@@ -1678,3 +1678,17 @@ def test_run_fromager_checkout_rejects_built_wheel_shipping_the_marker(tmp_path,
             "1.0+rhlw.1",
             {},
         )
+
+
+def test_repair_rejects_built_wheel_with_upstream_and_fromager_sboms(tmp_path, make_wheel):
+    """A mirrored sdist shipping its own redhat SBOM, built with Fromager's SBOM on.
+
+    The wheel has both SBOMs, so it is not "already patched"; patching must refuse
+    to overwrite the upstream document rather than publish either silently.
+    """
+    wheel = make_wheel(tmp_path)
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr("demo-1.0+rhlw.1.dist-info/sboms/redhat.spdx.json", "{}")
+    assert not already_patched(wheel)
+    with pytest.raises(TaskError, match="collides"):
+        repair_wheels(FakeRunner(), tmp_path, {}, built={wheel.name})
