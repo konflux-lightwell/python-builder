@@ -109,7 +109,7 @@ def _fromager_common_args(
 
 def _sdist_keys(builds: Path) -> set[tuple[str, Version]]:
     """Return (canonical name, version) for every sdist archive in ``builds``."""
-    keys = set()
+    keys: set[tuple[str, Version]] = set()
     for archive in builds.glob("*"):
         try:
             name, version = parse_sdist_filename(archive.name)
