@@ -228,6 +228,7 @@ def test_normalize_preserves_evidence_and_binds_digests(tmp_path, sdist_input, c
         package=Package("Demo", "1.0"),
         sdists_dir=sdist_input,
         image="registry.test/demo:tag",
+        python_builder_image=BUILDER_IMAGE,
         git_url="https://git.test/demo",
         revision="abc",
         registry=registry,
@@ -246,6 +247,7 @@ def test_normalize_preserves_evidence_and_binds_digests(tmp_path, sdist_input, c
     assert transformation["output"]["sha256"] == sha256(artifact / "demo-1.0.tar.gz")
     assert transformation["source_origin"]["sha256"] == sha256(sdist_input / "source-origin.json")
     assert (tmp_path / "results/CHAINS-GIT_COMMIT").read_text() == "abc"
+    assert (tmp_path / "results/PYTHON_BUILDER_IMAGE_REFERENCE").read_text() == BUILDER_IMAGE
     assert "Completed: Fromager prepare-source" in caplog.text
     assert "Completed: Fromager build-sdist" in caplog.text
     assert "Normalized sdist: demo-1.0.tar.gz; SHA-256:" in caplog.text
@@ -265,6 +267,7 @@ def test_normalize_rejects_stale_output(tmp_path, sdist_input):
             package=Package("demo", "1.0"),
             sdists_dir=sdist_input,
             image="registry.test/demo:tag",
+            python_builder_image=BUILDER_IMAGE,
             git_url="url",
             revision="abc",
             registry=registry,

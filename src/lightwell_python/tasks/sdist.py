@@ -32,6 +32,7 @@ def run(
     package: Package,
     sdists_dir: Path,
     image: str,
+    python_builder_image: str,
     git_url: str,
     revision: str,
     registry: Registry,
@@ -50,6 +51,9 @@ def run(
         package: Canonical primary distribution and upstream version.
         sdists_dir: Acquired archive/evidence tree restored by the preceding use step.
         image: Destination OCI reference for the normalized sdist and evidence.
+        python_builder_image: Digest-pinned reference of the execution image this
+            build ran in, echoed back as a task result so the release policy
+            recognizes it as a trusted build input.
         git_url: Source URL to report in CHAINS-GIT_URL.
         revision: Source commit to report in CHAINS-GIT_COMMIT.
         registry: Adapter for final OCI image publication.
@@ -151,6 +155,7 @@ def run(
                 "IMAGE_REF": reference,
                 "CHAINS-GIT_URL": git_url,
                 "CHAINS-GIT_COMMIT": revision,
+                "PYTHON_BUILDER_IMAGE_REFERENCE": python_builder_image,
             },
         )
     LOG.info("Normalized sdist task results ready: %s", results)

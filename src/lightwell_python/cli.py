@@ -127,6 +127,7 @@ def sdist_parser() -> argparse.ArgumentParser:
     """
     result = _common_parser("build-sdist", _run_sdist)
     _publication_options(result)
+    _option(result, "python-builder-image", required=True)
     _option(result, "git-url", required=True)
     _option(result, "revision", required=True)
     _option(
@@ -219,6 +220,7 @@ def _run_sdist(args: argparse.Namespace, context: TaskContext) -> None:
         sdists_dir=args.sdists_dir.resolve(),
         registry=Registry(context["runner"], args.auth_file),
         image=args.image,
+        python_builder_image=args.python_builder_image,
         git_url=args.git_url,
         revision=args.revision,
         image_expires=args.image_expires,

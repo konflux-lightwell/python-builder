@@ -70,6 +70,11 @@ spec:
       description: Source git repository URL for Tekton Chains / Snapshot.
     - name: CHAINS-GIT_COMMIT
       description: Git commit SHA for Tekton Chains / Snapshot.
+    - name: PYTHON_BUILDER_IMAGE_REFERENCE
+      description: >-
+        Digest-pinned reference of the execution image this build ran in, echoed
+        back so the release policy treats the builder image as a trusted build
+        input (trusted_parameters).
 
   volumes:
     - name: trusted-ca
@@ -125,6 +130,7 @@ spec:
         - --sdists-dir=/var/workdir/sdists-repo
         - --image=$(params.IMAGE)
         - --image-expires-after=$(params.IMAGE_EXPIRES_AFTER)
+        - --python-builder-image=$(params.PYTHON_BUILDER_IMAGE)
         - --git-url=$(params.git-url)
         - --revision=$(params.revision)
         - --hermetic=$(params.HERMETIC)

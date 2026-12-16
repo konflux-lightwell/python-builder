@@ -124,11 +124,13 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   need no external `IMAGE_PLATFORM_MAP`. Because the manifest gains a config
   descriptor, digests differ from pre-stamping builds even for identical
   layer bytes.
-- `python-fromager-build-wheels` emits a `PYTHON_BUILDER_IMAGE_REFERENCE` result
-  echoing the digest-pinned execution image (`--python-builder-image`). The release
-  policy derives its set of trusted build-input digests from the build task's
-  results, so surfacing the builder image this way lets it recognize the builder as
-  a trusted parameter without loosening the policy.
+- `python-fromager-build-wheels` and `fromager-build-sdist` each emit a
+  `PYTHON_BUILDER_IMAGE_REFERENCE` result echoing the digest-pinned execution image
+  (`--python-builder-image`). The release policy derives its set of trusted
+  build-input digests from the build task's results, so surfacing the builder image
+  this way lets it recognize the builder as a trusted parameter without loosening the
+  policy. The sdist task carries the same result so the sdist-ingest pipeline passes
+  the check on its own, with no wheel task present in the run.
 
 ## Migration sources
 
