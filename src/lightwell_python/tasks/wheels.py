@@ -147,7 +147,16 @@ def run(
             computed,
             changelog=catalog.get(package.name),
         )
-        constraints_file = config.render_constraints(workdir / "fromager-constraints.txt")
+        if config.build_extra and config.canonical_source.get("type") == "git":
+            raise TaskError(
+                "build_extra is applied by the sdist bootstrap; "
+                f"{package.name} is built from a git checkout"
+            )
+        packages_dir = sdists / "build-configs/packages"
+        constraints_file = config.render_constraints(
+            workdir / "fromager-constraints.txt",
+            config.companion_constraints(packages_dir),
+        )
         LOG.info("Fromager settings ready")
 
     output = workdir / "output"
@@ -183,6 +192,7 @@ def run(
                 jobs=jobs,
                 constraints_file=constraints_file,
                 hermetic=hermetic,
+                build_extra=config.build_extra,
             )
 
     artifact = workdir / "artifact"

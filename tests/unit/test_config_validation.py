@@ -727,3 +727,45 @@ def test_canonical_source_not_an_object(tmp_path):
     cfg = baseline()
     cfg["canonical_source"] = "git"
     assert has(run(tmp_path, cfg), "must be an object")
+
+
+def test_build_extra_name_accepted(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["anthropic", "tortoise-orm"]
+    assert run(tmp_path, cfg) == []
+
+
+def test_build_extra_rejects_pinned_entry(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["anthropic==2.8.0"]
+    assert has(run(tmp_path, cfg), "canonical package name")
+
+
+def test_build_extra_rejects_specifier_entry(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["anthropic>=2"]
+    assert has(run(tmp_path, cfg), "canonical package name")
+
+
+def test_build_extra_rejects_extras(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["anthropic[instruments]"]
+    assert has(run(tmp_path, cfg), "canonical package name")
+
+
+def test_build_extra_rejects_noncanonical_name(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["Anthropic"]
+    assert has(run(tmp_path, cfg), "canonical package name")
+
+
+def test_build_extra_rejects_empty_list(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = []
+    assert has(run(tmp_path, cfg), "must be a non-empty list")
+
+
+def test_build_extra_rejects_duplicate_package(tmp_path):
+    cfg = baseline()
+    cfg["build_extra"] = ["anthropic", "anthropic"]
+    assert has(run(tmp_path, cfg), "duplicate package")

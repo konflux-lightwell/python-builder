@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from packaging.utils import canonicalize_name
+
 from lightwell_python import git_checkout
 from lightwell_python.archives import create_sdist
 from lightwell_python.changelogs import collect_changelogs
@@ -130,6 +132,12 @@ def run(
         snapshot = staging / "build-configs/packages"
         snapshot.mkdir(parents=True)
         shutil.copyfile(config_path, snapshot / config_path.name)
+        for companion in config.build_extra:
+            companion_path = config_repo / "packages" / f"{canonicalize_name(companion)}.json"
+            if not companion_path.is_file():
+                raise TaskError(f"build_extra companion has no build-config: {companion}")
+            shutil.copyfile(companion_path, snapshot / companion_path.name)
+            LOG.info("Staged build_extra companion config: %s", companion_path.name)
         LOG.info("Collecting configured wheel build histories")
         catalog = collect_changelogs(config_repo / "packages")
         write_json(snapshot.parent / "changelogs.json", catalog)

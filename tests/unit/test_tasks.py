@@ -189,6 +189,49 @@ def test_source_snapshots_dependency_changelogs_from_pinned_revision(
     assert "Initial Lightwell validated build" not in caplog.text
 
 
+def test_source_stages_build_extra_companions(tmp_path, git_repo, config_repo, package_config):
+    """A build_extra companion's config is staged; a plain dependency's is not."""
+    import subprocess
+
+    companion = dict(
+        package_config,
+        package="certifi",
+        canonical_name="certifi",
+        lightwell_builds_repo="pypi.org-certifi",
+        versions=["2026.11.20"],
+        version_configs={">=0": {"changelog": ["Initial Lightwell validated build"]}},
+    )
+    write_json(config_repo / "packages/certifi.json", companion)
+    write_json(config_repo / "packages/demo.json", dict(package_config, build_extra=["certifi"]))
+    subprocess.run(["git", "-C", str(config_repo), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(config_repo), "commit", "-sqm", "test: build_extra companion"],
+        check=True,
+    )
+    pinned = subprocess.run(
+        ["git", "-C", str(config_repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    work = tmp_path / "task"
+    work.mkdir()
+    source.run(
+        workdir=work,
+        results=tmp_path / "results",
+        package=Package("demo", "1.0"),
+        build_type=BuildType.VALIDATED,
+        source_dir=git_repo[0],
+        sdists_output=tmp_path / "handoff",
+        config_url=str(config_repo),
+        config_revision=pinned,
+        runner=Runner(),
+    )
+    packages = tmp_path / "handoff/build-configs/packages"
+    assert (packages / "demo.json").exists()
+    assert (packages / "certifi.json").exists()
+
+
 def test_config_clone_credentials_not_in_arguments(tmp_path):
     secret = tmp_path / "secret"
     secret.mkdir()
@@ -690,3 +733,155 @@ def test_render_constraints_writes_pip_style_file_when_present(tmp_path, package
     result = config.render_constraints(tmp_path / "constraints.txt")
     assert result == tmp_path / "constraints.txt"
     assert result.read_text(encoding="utf-8") == "setuptools<82\nwheel<1\n"
+
+
+def test_render_constraints_merges_companion_pins(tmp_path, package_config):
+    from lightwell_python.config import BuildConfig
+
+    path = tmp_path / "demo.json"
+    write_json(path, package_config)
+    config = BuildConfig.load(path, Package("demo", "1.0"))
+    result = config.render_constraints(
+        tmp_path / "constraints.txt", ["pydantic<3", "setuptools<82"]
+    )
+    assert result.read_text(encoding="utf-8") == "pydantic<3\nsetuptools<82\n"
+
+
+def test_render_constraints_drops_duplicate_lines(tmp_path, package_config):
+    from lightwell_python.config import BuildConfig
+
+    path = tmp_path / "demo.json"
+    write_json(path, package_config)
+    config = BuildConfig.load(path, Package("demo", "1.0"))
+    result = config.render_constraints(
+        tmp_path / "constraints.txt", ["setuptools<82", "setuptools<82", "wheel<1"]
+    )
+    assert result.read_text(encoding="utf-8") == "setuptools<82\nwheel<1\n"
+
+
+def test_companion_constraints_pin_newest_configured_version(tmp_path, package_config):
+    from lightwell_python.config import BuildConfig
+
+    package_config["build_extra"] = ["anthropic"]
+    write_json(tmp_path / "demo.json", package_config)
+    write_json(
+        tmp_path / "anthropic.json",
+        {
+            "package": "anthropic",
+            "canonical_name": "anthropic",
+            "upstream_registry": "pypi.org",
+            "lightwell_builds_repo": "pypi.org-anthropic",
+            "versions": ["2.8.0", "2.9.0"],
+            "version_configs": {
+                "<2.9": {
+                    "changelog": ["Initial Lightwell validated build"],
+                    "build_constraints": ["pydantic<3"],
+                },
+                ">=2.9": {
+                    "changelog": ["Initial Lightwell validated build"],
+                    "build_constraints": ["pydantic>=3"],
+                },
+            },
+        },
+    )
+    config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
+    # The bare name resolves to the newest configured version (2.9.0), which
+    # selects the ">=2.9" rule's own build_constraints.
+    assert config.companion_constraints(tmp_path) == ["anthropic==2.9.0", "pydantic>=3"]
+
+
+def test_companion_constraints_missing_config_fails(tmp_path, package_config):
+    from lightwell_python.config import BuildConfig
+
+    package_config["build_extra"] = ["anthropic"]
+    write_json(tmp_path / "demo.json", package_config)
+    config = BuildConfig.load(tmp_path / "demo.json", Package("demo", "1.0"))
+    with pytest.raises(TaskError, match="no build-config"):
+        config.companion_constraints(tmp_path)
+
+
+def test_build_extra_bootstrap_bundles_the_companion(
+    tmp_path, wheel_input, make_wheel, package_config
+):
+    package_config["build_extra"] = ["anthropic"]
+    write_json(wheel_input / "build-configs/packages/demo.json", package_config)
+    write_json(
+        wheel_input / "build-configs/packages/anthropic.json",
+        {
+            "package": "anthropic",
+            "canonical_name": "anthropic",
+            "upstream_registry": "pypi.org",
+            "lightwell_builds_repo": "pypi.org-anthropic",
+            "versions": ["2.8.0"],
+            "version_configs": {
+                ">=0": {
+                    "changelog": ["Initial Lightwell validated build"],
+                    "build_constraints": ["pydantic<3"],
+                }
+            },
+        },
+    )
+    work = tmp_path / "task"
+    work.mkdir()
+
+    def build(args, kwargs):
+        if args[0] == "fromager" and "build-sequence" in args:
+            output = kwargs["cwd"]
+            make_wheel(output / "wheels-repo/downloads", version="1.0")
+            write_json(
+                output / "work-dir/build-sequence-summary.json",
+                [{"name": "demo", "version": "1.0", "prebuilt": False}],
+            )
+
+    runner = FakeRunner(build)
+    wheels.run(
+        workdir=work,
+        results=tmp_path / "results",
+        package=Package("demo", "1.0"),
+        computed="1.0",
+        build_type=BuildType.VALIDATED,
+        sdists_dir=wheel_input,
+        image="registry.test/repo:latest",
+        python_builder_image=BUILDER_IMAGE,
+        manifest_output=tmp_path / "manifest-output.json",
+        registry=FakeRegistry(),
+        runner=runner,
+    )
+    bootstrap = next(
+        args for args, _ in runner.calls if args[0] == "fromager" and "bootstrap" in args
+    )
+    assert "demo==1.0" in bootstrap
+    assert "anthropic" in bootstrap
+    constraints = (work / "fromager-constraints.txt").read_text(encoding="utf-8")
+    assert "anthropic==2.8.0" in constraints
+    assert "pydantic<3" in constraints
+    assert read_json(work / "artifact/build-extra.json") == {
+        "package": "demo",
+        "requirements": ["anthropic"],
+    }
+
+
+def test_build_extra_rejects_git_checkout_builds(tmp_path, wheel_input, package_config):
+    package_config["build_extra"] = ["anthropic"]
+    package_config["canonical_source"] = {
+        "type": "git",
+        "upstream_url": "https://github.com/example/demo",
+        "ref": "v1.0",
+    }
+    write_json(wheel_input / "build-configs/packages/demo.json", package_config)
+    work = tmp_path / "task"
+    work.mkdir()
+    with pytest.raises(TaskError, match="git checkout"):
+        wheels.run(
+            workdir=work,
+            results=tmp_path / "results",
+            package=Package("demo", "1.0"),
+            computed="1.0",
+            build_type=BuildType.VALIDATED,
+            sdists_dir=wheel_input,
+            image="registry.test/repo:latest",
+            python_builder_image=BUILDER_IMAGE,
+            manifest_output=tmp_path / "manifest-output.json",
+            registry=FakeRegistry(),
+            runner=FakeRunner(),
+        )
