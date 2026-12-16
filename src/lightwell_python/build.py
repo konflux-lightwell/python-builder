@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -107,20 +107,57 @@ def _fromager_common_args(
     return common
 
 
-def _repair_output_wheels(runner: Runner, wheels: Path, environment: dict[str, str]) -> None:
+def _sdist_keys(builds: Path) -> set[tuple[str, Version]]:
+    """Return (canonical name, version) for every sdist archive in ``builds``."""
+    keys = set()
+    for archive in builds.glob("*"):
+        try:
+            name, version = parse_sdist_filename(archive.name)
+        except ValueError:
+            continue
+        keys.add((name, version))
+    return keys
+
+
+def _wheels_built_from_source(wheels: Path, new_sdists: set[tuple[str, Version]]) -> set[str]:
+    """Name the wheels whose sdist Fromager produced in this run.
+
+    Fromager moves a freshly built wheel into the same directory as wheels it
+    downloaded from the cache, so provenance is recovered from the sdist it had to
+    build first: a cache hit never builds an sdist.
+    """
+    built = set()
+    for wheel in wheels.glob("*.whl"):
+        try:
+            name, version, _, _ = parse_wheel_filename(wheel.name)
+        except ValueError:
+            continue
+        if (name, version) in new_sdists:
+            built.add(wheel.name)
+    return built
+
+
+def _repair_output_wheels(
+    runner: Runner,
+    wheels: Path,
+    environment: dict[str, str],
+    built: Collection[str] = (),
+) -> None:
     """Repair native wheels and update embedded SBOMs under a shared log stage.
 
     Args:
         runner: Adapter for auditwheel repair/show commands.
         wheels: Fromager wheel download directory, modified in place.
         environment: Backend environment inherited by auditwheel.
+        built: Names of wheels built from source in this run.
 
     Raises:
-        TaskError: Shared-library basenames conflict, auditwheel fails, or wheel
-            metadata cannot be rewritten safely.
+        TaskError: Shared-library basenames conflict, auditwheel fails, a built
+            wheel already carries the patched-SBOM marker, or wheel metadata
+            cannot be rewritten safely.
     """
     with log_stage("Repair native wheels and update embedded SBOMs"):
-        repair_wheels(runner, wheels, environment)
+        repair_wheels(runner, wheels, environment, built=built)
 
 
 def run_fromager(
@@ -168,6 +205,8 @@ def run_fromager(
     cache = ["--cache-wheel-server-url", wheel_server] if wheel_server else []
     # Wheel ZIP timestamps must be at least 1980-01-01, even for reproducible builds.
     env = environment | {"FROMAGER_SDISTS_REPO": str(sdists), "SOURCE_DATE_EPOCH": "315532800"}
+    builds = sdists / "builds"
+    sdists_before = _sdist_keys(builds)
     with log_stage("Fromager bootstrap and dependency resolution"):
         runner.run([*common, "bootstrap", package.requirement, *cache], cwd=output, env=env)
     with log_stage("Fromager build sequence"):
@@ -178,7 +217,9 @@ def run_fromager(
     if not summary.is_file():
         raise TaskError("Fromager did not produce a build sequence summary")
     shutil.copyfile(summary, output / f"build-sequence-summary-{package.name}.json")
-    _repair_output_wheels(runner, output / "wheels-repo/downloads", env)
+    downloads = output / "wheels-repo/downloads"
+    built = _wheels_built_from_source(downloads, _sdist_keys(builds) - sdists_before)
+    _repair_output_wheels(runner, downloads, env, built)
 
 
 def run_fromager_checkout(
@@ -277,35 +318,54 @@ def run_fromager_checkout(
     wheels_build_dir = output / "wheels-repo/build"
     wheels = output / "wheels-repo/downloads"
     wheels.mkdir(parents=True, exist_ok=True)
+    built = set()
     for wheel in sorted(wheels_build_dir.glob("*.whl")):
         shutil.move(str(wheel), wheels / wheel.name)
+        built.add(wheel.name)
     if not any(wheels.glob("*.whl")):
         raise TaskError("Fromager produced no wheel")
     write_checkout_build_summary(
         output / f"build-sequence-summary-{package.name}.json", package.name, computed
     )
-    _repair_output_wheels(runner, wheels, env)
+    _repair_output_wheels(runner, wheels, env, built)
 
 
-def repair_wheels(runner: Runner, wheels: Path, environment: dict[str, str]) -> None:
+def repair_wheels(
+    runner: Runner,
+    wheels: Path,
+    environment: dict[str, str],
+    built: Collection[str] = (),
+) -> None:
     """Repair native Linux wheels and update publishable wheel SBOMs.
 
     Normalize legacy RECORDs only before auditwheel repair or inspection. Wheels
     selected for neither native repair nor publication are left untouched, as are
     wheels that already carry the patched-SBOM marker (``already_patched``), such
-    as wheel-cache hits: rewriting them would change their sha256.
+    as wheel-cache hits: rewriting them would change their sha256. Cache contents
+    are trusted to be repaired already. The marker is only honoured for wheels that
+    came from the cache; a wheel built from source in this run must never carry it.
 
     Args:
         runner: Adapter for auditwheel repair/show commands.
         wheels: Fromager wheel download directory, modified in place.
         environment: Backend environment inherited by auditwheel.
+        built: Names of wheels built from source in this run.
 
     Raises:
-        TaskError: auditwheel fails (including when a wheel needs a shared
-            library whose basename differs between wheels) or wheel metadata
-            cannot be rewritten safely.
+        TaskError: A wheel built in this run already carries the patched-SBOM
+            marker (e.g. an upstream-shipped ``redhat.spdx.json`` with Fromager's
+            SBOM disabled), so its provenance cannot be trusted. Also raised when
+            auditwheel fails (including when a wheel needs a shared library whose
+            basename differs between wheels) or wheel metadata cannot be rewritten
+            safely.
     """
     reused = {wheel for wheel in wheels.glob("*.whl") if already_patched(wheel)}
+    forged = sorted(wheel.name for wheel in reused if wheel.name in built)
+    if forged:
+        raise TaskError(
+            "Wheel(s) built from source in this run already carry redhat.spdx.json "
+            f"and would be published without SBOM patching or repair: {', '.join(forged)}"
+        )
     if reused:
         LOG.info(
             "Leaving %d already-patched wheel(s) unchanged: %s",

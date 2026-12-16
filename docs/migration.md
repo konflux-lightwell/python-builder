@@ -50,7 +50,10 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   and wheel filenames. The published artifact includes the dependency closure.
 - Wheels already carrying the patched-SBOM marker (`sboms/redhat.spdx.json`, no
   Fromager or CycloneDX SBOM), such as wheel-cache hits, are published unchanged so
-  their sha256 stays stable across rebuilds.
+  their sha256 stays stable across rebuilds. Cache contents are trusted to be
+  repaired already (auditwheel is skipped for them). A wheel built from source in
+  the same run that already carries the marker fails the build instead of being
+  passed through.
 - With `AI_ASSISTED=true`, the attached SBOM copy gets one document-level SPDX 2.3
   annotation that lists `AI_MODELS`. Embedded wheel SBOMs are never modified.
 - Sdist normalization preserves acquired origin evidence and records input/output
