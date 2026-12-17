@@ -693,3 +693,42 @@ def test_render_constraints_writes_pip_style_file_when_present(tmp_path, package
     result = config.render_constraints(tmp_path / "constraints.txt")
     assert result == tmp_path / "constraints.txt"
     assert result.read_text(encoding="utf-8") == "setuptools<82\nwheel<1\n"
+
+
+def test_render_settings_replaces_download_source_with_staged_index(tmp_path, package_config):
+    import yaml
+
+    from lightwell_python.config import BuildConfig
+
+    path = tmp_path / "demo.json"
+    write_json(path, package_config)
+    config = BuildConfig.load(path, Package("demo", "1.0"))
+    out = tmp_path / "demo.yaml"
+    config.render_settings(
+        out, Package("demo", "1.0"), "1.0+rhlw.1", source_index_url="http://127.0.0.1:9/simple/"
+    )
+    rendered = yaml.safe_load(out.read_text())
+    assert rendered["source"] == {
+        "provider": "pypi-sdist",
+        "index_url": "http://127.0.0.1:9/simple/",
+    }
+    assert "download_source" not in rendered
+
+
+@pytest.mark.parametrize("field", ["source", "resolver_dist"])
+def test_render_settings_rejects_source_settings_that_conflict_with_staged_index(
+    tmp_path, package_config, field
+):
+    from lightwell_python.config import BuildConfig
+
+    package_config["version_configs"][">=0"]["fromager_settings"] = {field: {}}
+    path = tmp_path / "demo.json"
+    write_json(path, package_config)
+    config = BuildConfig.load(path, Package("demo", "1.0"))
+    with pytest.raises(TaskError, match="conflict"):
+        config.render_settings(
+            tmp_path / "demo.yaml",
+            Package("demo", "1.0"),
+            "1.0+rhlw.1",
+            source_index_url="http://127.0.0.1:9/simple/",
+        )
