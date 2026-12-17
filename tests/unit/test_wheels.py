@@ -661,6 +661,23 @@ def test_run_fromager_passes_constraints_file_to_bootstrap_and_build_sequence(tm
         assert args[idx + 1] == str(constraints)
 
 
+def test_run_fromager_bootstraps_computed_version(tmp_path, make_wheel):
+    (tmp_path / "sdists").mkdir()
+    runner = wheel_builder(make_wheel)
+    run_fromager(
+        runner,
+        tmp_path / "output",
+        tmp_path / "sdists",
+        tmp_path / "settings",
+        Package("demo", "1.0"),
+        {},
+        computed="1.0+rhlw.1",
+    )
+    bootstrap = next(a for a, _ in runner.calls if "bootstrap" in a)
+    assert "demo==1.0+rhlw.1" in bootstrap
+    assert "demo==1.0" not in bootstrap
+
+
 def test_run_fromager_omits_constraints_file_when_not_given(tmp_path, make_wheel):
     (tmp_path / "sdists").mkdir()
     runner = wheel_builder(make_wheel)

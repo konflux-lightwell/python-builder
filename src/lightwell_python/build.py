@@ -173,6 +173,7 @@ def run_fromager(
     jobs: int | None = None,
     constraints_file: Path | None = None,
     hermetic: bool = True,
+    computed: str | None = None,
 ) -> None:
     """Bootstrap dependencies, build the resolved order, and repair wheels.
 
@@ -191,6 +192,10 @@ def run_fromager(
         hermetic: Require Fromager network isolation for every build command.
             Fromager's default silently falls back to non-isolated builds when
             its startup probe fails; the explicit flag makes that a hard error.
+        computed: Full version of the primary to bootstrap and build. Defaults to
+            ``package.version``. Fromager resolves it through the package's
+            configured source, so a version no index lists (for example
+            ``1.0+rhlw.1``) needs a staged index that serves it.
 
     Raises:
         TaskError: A tool fails, the build summary is absent, or wheel repair fails.
@@ -207,8 +212,9 @@ def run_fromager(
     env = environment | {"FROMAGER_SDISTS_REPO": str(sdists), "SOURCE_DATE_EPOCH": "315532800"}
     builds = sdists / "builds"
     sdists_before = _sdist_keys(builds)
+    requirement = f"{package.name}=={computed or package.version}"
     with log_stage("Fromager bootstrap and dependency resolution"):
-        runner.run([*common, "bootstrap", package.requirement, *cache], cwd=output, env=env)
+        runner.run([*common, "bootstrap", requirement, *cache], cwd=output, env=env)
     with log_stage("Fromager build sequence"):
         runner.run(
             [*common, "build-sequence", "work-dir/build-order.json", *cache], cwd=output, env=env
