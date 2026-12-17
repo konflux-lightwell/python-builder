@@ -11,13 +11,13 @@
 metadata:
   version: "1.0"
 artifacts:
-  - download_url: "https://mirrors.kernel.org/gnu/autoconf/autoconf-2.72.tar.gz"
+  - download_url: "https://archive.softwareheritage.org/api/1/content/sha256:afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e/raw/"
     checksum: "sha256:afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e"
-  - download_url: "https://mirrors.kernel.org/gnu/automake/automake-1.18.1.tar.gz"
+  - download_url: "https://archive.softwareheritage.org/api/1/content/sha256:63e585246d0fc8772dffdee0724f2f988146d1a3f1c756a3dc5cfbefa3c01915/raw/"
     checksum: "sha256:63e585246d0fc8772dffdee0724f2f988146d1a3f1c756a3dc5cfbefa3c01915"
-  - download_url: "https://mirrors.kernel.org/gnu/libtool/libtool-2.5.4.tar.gz"
+  - download_url: "https://archive.softwareheritage.org/api/1/content/sha256:da8ebb2ce4dcf46b90098daf962cffa68f4b4f62ea60f798d0ef12929ede6adf/raw/"
     checksum: "sha256:da8ebb2ce4dcf46b90098daf962cffa68f4b4f62ea60f798d0ef12929ede6adf"
-  - download_url: "https://mirrors.kernel.org/gnu/bison/bison-3.8.2.tar.gz"
+  - download_url: "https://archive.softwareheritage.org/api/1/content/sha256:06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb/raw/"
     checksum: "sha256:06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb"
   - download_url: "https://github.com/besser82/libxcrypt/releases/download/v4.5.1/libxcrypt-4.5.1.tar.xz"
     checksum: "sha256:e9b46a62397c15372935f6a75dc3929c62161f2620be7b7f57f03d69102c1a86"
