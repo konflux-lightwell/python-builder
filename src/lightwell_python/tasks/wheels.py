@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import ExitStack
 from pathlib import Path
 
 from lightwell_python.archives import find_sdist
@@ -29,6 +30,7 @@ from lightwell_python.runtime import (
     write_json,
     write_results,
 )
+from lightwell_python.sdist_index import serve_sdist_index
 from lightwell_python.versioning import version_counts
 from lightwell_python.wheel_metadata import (
     annotate_ai_attribution,
@@ -120,70 +122,83 @@ def run(
     with log_stage("Copy restored build inputs"):
         copy_input_tree(sdists_dir, sdists)
 
-    with log_stage("Validate configuration snapshot and render Fromager settings"):
-        LOG.info("Preparing Fromager settings for %s", package.requirement)
-        config = BuildConfig.load(
-            sdists / "build-configs/packages" / f"{package.name}.json", package
-        )
-        expected = config.environment(package, computed)
-        environment = read_json(sdists / "backend-env.json")
-        if environment != expected:
-            raise TaskError("Backend environment does not match the build-config snapshot")
-        settings = workdir / "fromager-settings"
-        catalog_path = sdists / "build-configs/changelogs.json"
-        catalog = load_changelogs(catalog_path)
-        if catalog_path.exists():
-            LOG.info(
-                "Loaded shared histories: %d packages, %d versions",
-                len(catalog),
-                sum(len(history) for history in catalog.values()),
+    with ExitStack() as stack:
+        with log_stage("Validate configuration snapshot and render Fromager settings"):
+            LOG.info("Preparing Fromager settings for %s", package.requirement)
+            config = BuildConfig.load(
+                sdists / "build-configs/packages" / f"{package.name}.json", package
             )
-        else:
-            LOG.info("No shared changelog catalog found; using primary settings only")
-        render_changelogs(catalog, settings)
-        config.render_settings(
-            settings / f"{package.name}.yaml",
-            package,
-            computed,
-            changelog=catalog.get(package.name),
-        )
-        constraints_file = config.render_constraints(workdir / "fromager-constraints.txt")
-        LOG.info("Fromager settings ready")
-
-    output = workdir / "output"
-    with backend_environment(runner.environment | environment, pulp_secret) as env:
-        if config.canonical_source["type"] == "git":
-            run_fromager_checkout(
-                runner,
-                output,
-                sdists / "checkout" / f"{package.name}-{computed}" / f"{package.name}-{computed}",
-                settings,
+            expected = config.environment(package, computed)
+            environment = read_json(sdists / "backend-env.json")
+            if environment != expected:
+                raise TaskError("Backend environment does not match the build-config snapshot")
+            settings = workdir / "fromager-settings"
+            catalog_path = sdists / "build-configs/changelogs.json"
+            catalog = load_changelogs(catalog_path)
+            if catalog_path.exists():
+                LOG.info(
+                    "Loaded shared histories: %d packages, %d versions",
+                    len(catalog),
+                    sum(len(history) for history in catalog.values()),
+                )
+            else:
+                LOG.info("No shared changelog catalog found; using primary settings only")
+            render_changelogs(catalog, settings)
+            # A remediated primary must resolve its computed version, not the upstream
+            # one: Fromager keys its wheel-cache lookup on the resolved version, so
+            # resolving "1.0" would let a cached upstream "1.0" wheel replace the build.
+            index_url = ""
+            if config.canonical_source["type"] != "git" and computed != package.version:
+                archive = find_sdist(sdists, package, computed)
+                index_url = stack.enter_context(serve_sdist_index(archive, package, computed))
+            config.render_settings(
+                settings / f"{package.name}.yaml",
                 package,
                 computed,
-                env,
-                wheel_server,
-                overrides=overrides,
-                jobs=jobs,
-                constraints_file=constraints_file,
-                hermetic=hermetic,
+                changelog=catalog.get(package.name),
+                source_index_url=index_url,
             )
-        else:
-            with log_stage("Locate restored sdist archive"):
-                archive = find_sdist(sdists, package, computed)
-                LOG.info("Using sdist: %s", archive)
-            run_fromager(
-                runner,
-                output,
-                sdists,
-                settings,
-                package,
-                env,
-                wheel_server,
-                overrides=overrides,
-                jobs=jobs,
-                constraints_file=constraints_file,
-                hermetic=hermetic,
-            )
+            constraints_file = config.render_constraints(workdir / "fromager-constraints.txt")
+            LOG.info("Fromager settings ready")
+
+        output = workdir / "output"
+        with backend_environment(runner.environment | environment, pulp_secret) as env:
+            if config.canonical_source["type"] == "git":
+                run_fromager_checkout(
+                    runner,
+                    output,
+                    sdists
+                    / "checkout"
+                    / f"{package.name}-{computed}"
+                    / f"{package.name}-{computed}",
+                    settings,
+                    package,
+                    computed,
+                    env,
+                    wheel_server,
+                    overrides=overrides,
+                    jobs=jobs,
+                    constraints_file=constraints_file,
+                    hermetic=hermetic,
+                )
+            else:
+                with log_stage("Locate restored sdist archive"):
+                    archive = find_sdist(sdists, package, computed)
+                    LOG.info("Using sdist: %s", archive)
+                run_fromager(
+                    runner,
+                    output,
+                    sdists,
+                    settings,
+                    package,
+                    env,
+                    wheel_server,
+                    overrides=overrides,
+                    jobs=jobs,
+                    constraints_file=constraints_file,
+                    hermetic=hermetic,
+                    computed=computed,
+                )
 
     artifact = workdir / "artifact"
     with log_stage("Collect built wheels, sdists, and summaries"):
