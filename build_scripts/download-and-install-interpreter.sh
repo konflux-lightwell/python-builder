@@ -22,7 +22,17 @@ esac
 
 mkdir "${PREFIX}"
 
-curl -fsSL "${DOWNLOAD_URL}" | tee >(tar -C "${PREFIX}" --strip-components 1 -x${COMP}f -) | sha256sum -c <(echo "${SHA256} -")
+# Use the prefetched artifact (artifacts.lock.yaml) when available; it is
+# mounted read-only at ${PREFETCH_DIR}/deps/generic/<basename(url)>.
+PREFETCH_GENERIC="${PREFETCH_DIR:-/prefetch/output}/deps/generic"
+BASENAME="${DOWNLOAD_URL##*/}"
+if [ -f "${PREFETCH_GENERIC}/${BASENAME}" ]; then
+	echo "using prefetched ${BASENAME}"
+	echo "${SHA256}  ${PREFETCH_GENERIC}/${BASENAME}" | sha256sum -c - >&2
+	tar -C "${PREFIX}" --strip-components 1 -x${COMP}f "${PREFETCH_GENERIC}/${BASENAME}"
+else
+	curl -fsSL "${DOWNLOAD_URL}" | tee >(tar -C "${PREFIX}" --strip-components 1 -x${COMP}f -) | sha256sum -c <(echo "${SHA256} -")
+fi
 
 # remove debug symbols if any
 find "${PREFIX}/bin" -name '*.debug' -delete

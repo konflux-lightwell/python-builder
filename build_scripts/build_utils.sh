@@ -40,13 +40,20 @@ function check_var {
 
 
 function fetch_source {
-	# This is called both inside and outside the build context (e.g. in Travis) to prefetch
-	# source tarballs, where curl exists (and works)
+	# When Konflux prefetched the generic artifacts (artifacts.lock.yaml),
+	# they are mounted read-only at ${PREFETCH_DIR}/deps/generic/<filename>;
+	# use those instead of an extra upstream fetch. $3 overrides the
+	# prefetched filename for arch-specific entries (e.g. rustup-init).
 	local file=$1
 	check_var "${file}"
 	local url=$2
 	check_var "${url}"
-	if [ -f "${file}" ]; then
+	local prefetch_name="${3:-${file}}"
+	local prefetch_dir="${PREFETCH_DIR:-/prefetch/output}"
+	if [ -f "${prefetch_dir}/deps/generic/${prefetch_name}" ]; then
+		echo "using prefetched ${prefetch_name}"
+		cp "${prefetch_dir}/deps/generic/${prefetch_name}" "${file}"
+	elif [ -f "${file}" ]; then
 		echo "${file} exists, skipping fetch"
 	else
 		# curl's own --retry only covers a narrow error class (timeouts, 5xx);

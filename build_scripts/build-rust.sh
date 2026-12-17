@@ -52,7 +52,7 @@ case "${AUDITWHEEL_ARCH}" in
         ;;
 esac
 
-fetch_source "${RUSTUP_INIT}" "${RUSTUP_DOWNLOAD_URL}/${RUSTUP_ARCH}"
+fetch_source "${RUSTUP_INIT}" "${RUSTUP_DOWNLOAD_URL}/${RUSTUP_ARCH}" "${RUSTUP_INIT}.${RUSTUP_ARCH}"
 check_sha256sum "${RUSTUP_INIT}" "${RUSTUP_HASH}"
 chmod +x "${RUSTUP_INIT}"
 

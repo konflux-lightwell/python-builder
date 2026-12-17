@@ -42,6 +42,22 @@ YAML in `tekton/tasks/`. Existing native build scripts, `requirements*.txt`, and
 `overrides/` have a separate lifecycle; the task image inherits those tools from
 its pinned plumbing-builder base.
 
+## Native builder image (`Containerfile`)
+
+The native builder image is built by Konflux (`python-builder-on-push` /
+`-pull-request`). Upstream source tarballs are prefetched by the
+`prefetch-dependencies` task using the Hermeto **generic** fetcher and the
+lockfile [`artifacts.lock.yaml`](artifacts.lock.yaml); they are mounted
+read-only at `/prefetch/output/deps/generic/` during the image build, so the
+multi-arch build fetches each upstream artifact once per build instead of once
+per arch. The fetch helpers in `build_scripts/` copy from the prefetch dir
+(falling back to the original `curl` logic only when it is absent, e.g. for
+local builds). Arch-specific files (rustup-init, git-lfs, the PyPy
+interpreter) are stored under arch-suffixed filenames. Update the lockfile
+whenever a `*_DOWNLOAD_URL` or `*_HASH` pin in `Containerfile` /
+`build_scripts/` changes.
+
+
 ## Running a task
 
 Run inside the builder image, after restoring the source repository:

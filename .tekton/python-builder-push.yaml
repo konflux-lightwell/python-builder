@@ -10,6 +10,7 @@ metadata:
     pipelinesascode.tekton.dev/on-cel-expression: >-
       event == "push" && target_branch == "main" && (
       "Containerfile".pathChanged() ||
+      "artifacts.lock.yaml".pathChanged() ||
       "build_scripts/***".pathChanged() ||
       "overrides/***".pathChanged() ||
       "scripts/***".pathChanged() ||
@@ -34,6 +35,8 @@ spec:
     value: '{{revision}}'
   - name: output-image
     value: quay.io/redhat-user-workloads/lightwell-catalog-tenant/python-builder/python-builder:{{revision}}
+  - name: prefetch-input
+    value: '{"type":"generic","path":".","lockfile":"artifacts.lock.yaml"}'
   - name: dockerfile
     value: Containerfile
   pipelineRef:

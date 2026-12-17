@@ -31,8 +31,15 @@ fi
 
 tar -Ozxf "${MY_DIR}/git-lfs-core-gpg-keys" | gpg --import -
 
-curl -fsSLo "${GIT_LFS_SHA256}" "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/sha256sums.asc"
-curl -fsSLo "${GIT_LFS_ARCHIVE}" "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/${GIT_LFS_ARCHIVE}"
+PREFETCH_GENERIC="${PREFETCH_DIR:-/prefetch/output}/deps/generic"
+for f in "${GIT_LFS_SHA256}" "${GIT_LFS_ARCHIVE}"; do
+	if [ -f "${PREFETCH_GENERIC}/${f}" ]; then
+		echo "using prefetched ${f}"
+		cp "${PREFETCH_GENERIC}/${f}" "${f}"
+	else
+		curl -fsSLo "${f}" "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/${f}"
+	fi
+done
 
 gpg -d "${GIT_LFS_SHA256}" | grep "${GIT_LFS_ARCHIVE}" | sha256sum -c
 if [ "${AUDITWHEEL_POLICY}" != "manylinux2014" ]; then
