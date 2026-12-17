@@ -61,6 +61,27 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
 
 ## Deliberate corrections
 
+- Backport, Novel, and Scratch builds now resolve the primary at its computed
+  version (`upstream+rhlw.B`) from a loopback-only index serving the staged
+  sdist. Fromager is asked to build that exact version (`idna==3.10+rhlw.1`),
+  instead of the upstream one (`idna==3.10`).
+
+  The loopback-only index is needed because Fromager looks up cached wheels by
+  the resolved version and reuses any whose build tag matches. Resolving the
+  upstream version could pick up a cached upstream wheel, in place of the
+  remediated build. Provenance verification would then fail the task. No
+  upstream index lists the computed version, so no cached upstream wheel can
+  match it.
+
+  Details:
+
+  - The build config's `download_source` is replaced by a `pypi-sdist` `source`
+    for the run. A config that sets `source` or `resolver_dist` fails with a
+    `TaskError`.
+  - The primary's `download_url` in `build-sequence-summary-<name>.json` is now
+    the loopback URL.
+  - Validated builds and git-sourced packages are unchanged.
+
 - Every Fromager invocation now passes `--network-isolation` explicitly: wheel
   builds (bootstrap, build-sequence, and checkout step paths), the legacy
   `build-wheels` wrapper, and sdist normalization (`step prepare-source` /

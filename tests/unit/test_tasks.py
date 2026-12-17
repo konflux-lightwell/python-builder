@@ -321,6 +321,91 @@ def test_wheels_complete_task(tmp_path, wheel_input, make_wheel, caplog):
     assert "Build manifest ready:" in caplog.text
 
 
+def _run_wheels(tmp_path, wheel_input, runner, computed, build_type):
+    work = tmp_path / "task"
+    work.mkdir()
+    wheels.run(
+        workdir=work,
+        results=tmp_path / "results",
+        package=Package("demo", "1.0"),
+        computed=computed,
+        build_type=build_type,
+        sdists_dir=wheel_input,
+        image="localhost:5000/org/repo:latest",
+        python_builder_image=BUILDER_IMAGE,
+        manifest_output=tmp_path / "manifest-output.json",
+        registry=FakeRegistry(),
+        runner=runner,
+        wheel_server="https://packages.redhat.com/simple/",
+    )
+    return work
+
+
+def _bootstrap_args(runner):
+    return next(a for a, _ in runner.calls if a[0] == "fromager" and "bootstrap" in a)
+
+
+def test_remediated_primary_resolves_computed_version_from_staged_index(
+    tmp_path, wheel_input, make_wheel
+):
+    """A cached upstream wheel must not be able to stand in for a remediated build."""
+    import urllib.error
+    import urllib.request
+
+    import yaml
+
+    seen = {}
+    runner = wheel_builder(make_wheel)
+    build = runner.callback
+
+    def during_bootstrap(args, kwargs):
+        if args[0] == "fromager" and "bootstrap" in args:
+            settings = yaml.safe_load((tmp_path / "task/fromager-settings/demo.yaml").read_text())
+            seen["settings"] = settings
+            url = settings["source"]["index_url"] + "demo/demo-1.0%2Brhlw.1.tar.gz"
+            with urllib.request.urlopen(url) as response:
+                seen["body"] = response.read()
+        return build(args, kwargs)
+
+    runner.callback = during_bootstrap
+    _run_wheels(tmp_path, wheel_input, runner, "1.0+rhlw.1", BuildType.BACKPORT)
+
+    bootstrap = _bootstrap_args(runner)
+    assert "demo==1.0+rhlw.1" in bootstrap
+    assert "demo==1.0" not in bootstrap
+    source = seen["settings"]["source"]
+    assert source["provider"] == "pypi-sdist"
+    assert source["index_url"].startswith("http://127.0.0.1:")
+    assert "download_source" not in seen["settings"]
+    assert seen["body"] == b"acquired"
+    # The index only lives for the Fromager run.
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(source["index_url"], timeout=2)
+
+
+def test_validated_primary_keeps_upstream_requirement_and_download_source(
+    tmp_path, wheel_input, make_wheel
+):
+    import yaml
+
+    def build(args, kwargs):
+        if args[0] == "fromager" and "build-sequence" in args:
+            output = kwargs["cwd"]
+            make_wheel(output / "wheels-repo/downloads", version="1.0")
+            write_json(
+                output / "work-dir/build-sequence-summary.json",
+                [{"name": "demo", "version": "1.0", "prebuilt": False}],
+            )
+
+    runner = FakeRunner(build)
+    work = _run_wheels(tmp_path, wheel_input, runner, "1.0", BuildType.VALIDATED)
+
+    assert "demo==1.0" in _bootstrap_args(runner)
+    settings = yaml.safe_load((work / "fromager-settings/demo.yaml").read_text())
+    assert "source" not in settings
+    assert "download_source" in settings
+
+
 @pytest.mark.parametrize("wheel_server", ["", "https://packages.redhat.com/simple/"])
 def test_validated_wheels_accept_optional_cache(tmp_path, wheel_input, make_wheel, wheel_server):
     work = tmp_path / "task"
