@@ -148,7 +148,10 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
   (`os` and `architecture` derived from the running kernel: x86_64 publishes
   `amd64`, aarch64 publishes `arm64`, other identifiers pass through). The
   config is schema-valid per the OCI image spec (including `rootfs`), which
-  registries like Quay enforce on push. Image indexes infer each child's
+  registries like Quay enforce on push. The manifests carry no
+  `artifactType`: containers/image (buildah/podman manifest add) skips
+  config-based platform inference for artifact manifests, which would
+  leave multi-arch index children with empty platform entries. Image indexes infer each child's
   platform from the artifact itself, so pipelines need no external
   `IMAGE_PLATFORM_MAP`. Because the manifest gains a config descriptor,
   digests differ from pre-stamping builds even for identical layer bytes.

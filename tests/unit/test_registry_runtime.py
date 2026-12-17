@@ -69,7 +69,6 @@ def test_registry_credentials_cleanup_and_push(tmp_path):
     reference = registry.push(
         "localhost:5000/org/repo:tag",
         artifact,
-        "application/vnd.python.wheels",
         {"key": "value"},
         ["extra"],
     )
@@ -110,12 +109,15 @@ def test_push_stamps_platform_in_oci_config(tmp_path, monkeypatch, machine, arch
     reference = registry.push(
         "localhost:5000/org/repo:tag",
         artifact,
-        "application/vnd.python.wheels",
         {"key": "value"},
     )
     import hashlib
 
     assert reference == "localhost:5000/org/repo@sha256:" + hashlib.sha256(b"manifest").hexdigest()
+    # No artifactType: containers/image (buildah/podman manifest add) skips
+    # config-based platform inference for artifact manifests, which would
+    # leave multi-arch index children with empty platform entries.
+    assert "--artifact-type" not in runner.calls[0][0]
     # Schema-valid minimal image config (Quay rejects pushes whose config
     # misses rootfs): the platform fields drive index inference.
     assert captured["config"] == {
@@ -208,7 +210,7 @@ def test_real_oras_final_image_manifest(tmp_path):
     source.mkdir()
     (source / "demo.whl").write_bytes(b"wheel payload")
     layout = tmp_path / "oci-layout"
-    reference = registry.push(str(layout) + ":wheels", source, "application/vnd.python.wheels", {})
+    reference = registry.push(str(layout) + ":wheels", source, {})
     digest = read_json(layout / "index.json")["manifests"][0]["digest"]
     assert reference == f"{layout}@{digest}"
 

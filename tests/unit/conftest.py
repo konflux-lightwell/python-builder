@@ -167,8 +167,8 @@ class FakeRegistry:
         self.calls = []
         self.reference = "localhost:5000/org/repo@sha256:" + "a" * 64
 
-    def push(self, image, directory, artifact_type, annotations, tags=None):
-        self.calls.append(("push", image, directory, artifact_type, annotations, tags))
+    def push(self, image, directory, annotations, tags=None):
+        self.calls.append(("push", image, directory, annotations, tags))
         return self.reference
 
     def attach_sbom(self, reference, sbom):

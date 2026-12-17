@@ -244,9 +244,7 @@ def run(
         raise TaskError("Computed image tag is not a valid OCI tag")
 
     with log_stage("Publish wheels OCI artifact"):
-        reference = registry.push(
-            image, artifact, "application/vnd.python.wheels", annotations, tags
-        )
+        reference = registry.push(image, artifact, annotations, tags)
         LOG.info("Published wheels digest: %s", reference.rsplit("@", 1)[-1])
     with log_stage("Attach primary SPDX SBOM"):
         sbom_ref = registry.attach_sbom(reference, sbom)

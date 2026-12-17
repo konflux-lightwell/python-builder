@@ -162,7 +162,6 @@ class Registry:
         self,
         image: str,
         directory: Path,
-        artifact_type: str,
         annotations: Mapping[str, str],
         tags: list[str] | None = None,
     ) -> str:
@@ -171,15 +170,18 @@ class Registry:
         Args:
             image: Destination OCI reference, normally including a tag.
             directory: Staged artifact directory; non-hidden entries are uploaded.
-            artifact_type: OCI artifact media type for the build output.
             annotations: Manifest annotations, including any expiration policy.
             tags: Optional additional tags to apply to the pushed digest.
 
         Returns:
             A digest-pinned image reference derived from ORAS's exported manifest.
             No mutable-tag lookup is used to calculate the result. The manifest
-            carries an OCI config stamped with the build platform so image
-            indexes can infer each artifact's os/architecture.
+            is a plain OCI image manifest carrying a config stamped with the
+            build platform so image indexes infer each artifact's
+            os/architecture. No artifactType is set: containers/image
+            (buildah/podman manifest add) skips config-based platform
+            inference for artifact manifests, which would leave index
+            children with empty platforms.
 
         Raises:
             TaskError: The staging directory is empty or publication/tagging fails.
@@ -187,7 +189,7 @@ class Registry:
         files = [p.name for p in sorted(directory.iterdir()) if not p.name.startswith(".")]
         if not files:
             raise TaskError("Artifact directory is empty")
-        args = ["oras", "push", image, "--artifact-type", artifact_type]
+        args = ["oras", "push", image]
         for key, value in annotations.items():
             args += ["--annotation", f"{key}={value}"]
         with self.auth(image) as auth:
