@@ -50,6 +50,12 @@ function fetch_source {
 	check_var "${url}"
 	local prefetch_name="${3:-${file}}"
 	local prefetch_dir="${PREFETCH_DIR:-/prefetch/output}"
+	# Software Heritage raw URLs are complete file URLs (content-addressed
+	# by sha256), not directory prefixes; use them verbatim.
+	local full_url="${url}/${file}"
+	if [[ "${url}" == *"/api/1/content/sha256:"* ]]; then
+		full_url="${url}"
+	fi
 	if [ -f "${prefetch_dir}/deps/generic/${prefetch_name}" ]; then
 		echo "using prefetched ${prefetch_name}"
 		cp "${prefetch_dir}/deps/generic/${prefetch_name}" "${file}"
@@ -63,7 +69,7 @@ function fetch_source {
 		# class get another chance. The base image's curl (7.61) predates
 		# --retry-all-errors, so the loop must live in the shell.
 		local attempt=1
-		until curl -fsSL --retry 10 -o "${file}" "${url}/${file}"; do
+		until curl -fsSL --retry 10 -o "${file}" "${full_url}"; do
 			if [ "${attempt}" -ge 5 ]; then
 				echo "fetch of ${file} failed after ${attempt} attempts" >&2
 				return 1

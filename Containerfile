@@ -92,29 +92,31 @@ COPY --from=static_clang_prepare /tmp/cross-compiler /
 
 
 FROM runtime_base_arch AS runtime_base
-# GNU sources come from the kernel.org mirror instead of ftp.gnu.org: MPC
-# arm64 build VMs cannot reach ftp.gnu.org (connect blackhole since
-# 2026-12-15; in-cluster egress can), and kernel.org's mirror serves the
-# same sha256-pinned tarballs.
+# GNU sources come from the Software Heritage archive, whose /raw/ endpoint
+# is content-addressed by sha256: it returns exactly the pinned bytes, and
+# it does not depend on which GNU mirror the build VMs can reach (ftp.gnu.org
+# blackholed for arm64 since 2026-12-15; mirrors.kernel.org unreachable for
+# both arches since 2026-12-16). The sha256 in the install scripts is
+# verified against the archive response as usual.
 COPY build_scripts/install-autoconf.sh /opt/_internal/build_scripts/
 RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
     export AUTOCONF_ROOT=autoconf-2.72 && \
     export AUTOCONF_HASH=afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e && \
-    export AUTOCONF_DOWNLOAD_URL=https://mirrors.kernel.org/gnu/autoconf && \
+    export AUTOCONF_DOWNLOAD_URL=https://archive.softwareheritage.org/api/1/content/sha256:afb181a76e1ee72832f6581c0eddf8df032b83e2e0239ef79ebedc4467d92d6e/raw/ && \
     /tmp/cross-compiler/entrypoint /opt/_internal/build_scripts/install-autoconf.sh
 
 COPY build_scripts/install-automake.sh /opt/_internal/build_scripts/
 RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
     export AUTOMAKE_ROOT=automake-1.18.1 && \
     export AUTOMAKE_HASH=63e585246d0fc8772dffdee0724f2f988146d1a3f1c756a3dc5cfbefa3c01915 && \
-    export AUTOMAKE_DOWNLOAD_URL=https://mirrors.kernel.org/gnu/automake && \
+    export AUTOMAKE_DOWNLOAD_URL=https://archive.softwareheritage.org/api/1/content/sha256:63e585246d0fc8772dffdee0724f2f988146d1a3f1c756a3dc5cfbefa3c01915/raw/ && \
     /tmp/cross-compiler/entrypoint /opt/_internal/build_scripts/install-automake.sh
 
 COPY build_scripts/install-libtool.sh /opt/_internal/build_scripts/
 RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
     export LIBTOOL_ROOT=libtool-2.5.4 && \
     export LIBTOOL_HASH=da8ebb2ce4dcf46b90098daf962cffa68f4b4f62ea60f798d0ef12929ede6adf && \
-    export LIBTOOL_DOWNLOAD_URL=https://mirrors.kernel.org/gnu/libtool && \
+    export LIBTOOL_DOWNLOAD_URL=https://archive.softwareheritage.org/api/1/content/sha256:da8ebb2ce4dcf46b90098daf962cffa68f4b4f62ea60f798d0ef12929ede6adf/raw/ && \
     /tmp/cross-compiler/entrypoint /opt/_internal/build_scripts/install-libtool.sh
 
 COPY build_scripts/install-libxcrypt.sh /opt/_internal/build_scripts/
@@ -128,7 +130,7 @@ COPY build_scripts/install-bison.sh /opt/_internal/build_scripts/
 RUN --mount=type=bind,from=static_clang,target=/tmp/cross-compiler,ro \
     export BISON_ROOT=bison-3.8.2 && \
     export BISON_HASH=06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb && \
-    export BISON_DOWNLOAD_URL=https://mirrors.kernel.org/gnu/bison && \
+    export BISON_DOWNLOAD_URL=https://archive.softwareheritage.org/api/1/content/sha256:06c9e13bdf7eb24d4ceb6b59205a4f67c2c7e7213119644430fe82fbd14a0abb/raw/ && \
     /tmp/cross-compiler/entrypoint /opt/_internal/build_scripts/install-bison.sh
 
 
