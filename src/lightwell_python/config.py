@@ -123,6 +123,7 @@ class BuildConfig:
         computed: str,
         *,
         changelog: Changelog | None = None,
+        source_index_url: str = "",
     ) -> None:
         """Write per-package Fromager YAML for this build.
 
@@ -140,9 +141,13 @@ class BuildConfig:
             package: Primary distribution and its upstream version.
             computed: Expected version of the built wheel.
             changelog: Shared history for all configured versions of this primary.
+            source_index_url: Simple index serving the staged sdist under the computed
+                version. When set, Fromager resolves and downloads the primary through
+                a ``pypi-sdist`` source on that index, replacing ``download_source``.
 
         Raises:
-            TaskError: PURL/changelog/download_source settings have incompatible types.
+            TaskError: PURL/changelog/download_source settings have incompatible types,
+                or ``source``/``resolver_dist`` conflicts with the staged index.
         """
         settings = copy.deepcopy(self.settings)
         purl = settings.setdefault("purl", {})
@@ -159,9 +164,18 @@ class BuildConfig:
         if version_history(history, package.version) is None:
             raise TaskError(f"No configured changelog for {package.requirement}")
         LOG.info("Using the primary package's configured changelog")
-        download_source.setdefault(
-            "destination_filename", "${canonicalized_name}-${version}.tar.gz"
-        )
+        if source_index_url:
+            if "source" in settings or "resolver_dist" in settings:
+                raise TaskError(
+                    "Fromager source/resolver_dist settings conflict with the staged sdist index"
+                )
+            # Mutually exclusive with the legacy download_source setting.
+            settings.pop("download_source")
+            settings["source"] = {"provider": "pypi-sdist", "index_url": source_index_url}
+        else:
+            download_source.setdefault(
+                "destination_filename", "${canonicalized_name}-${version}.tar.gz"
+            )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
 
