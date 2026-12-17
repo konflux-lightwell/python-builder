@@ -81,53 +81,6 @@ def test_registry_credentials_cleanup_and_push(tmp_path):
         assert not Path(args[args.index("--registry-config") + 1]).exists()
 
 
-@pytest.mark.parametrize(
-    "machine,architecture_name",
-    [("x86_64", "amd64"), ("aarch64", "arm64"), ("s390x", "s390x"), ("ppc64le", "ppc64le")],
-)
-def test_push_stamps_platform_in_oci_config(tmp_path, monkeypatch, machine, architecture_name):
-    monkeypatch.setattr("lightwell_python.registry.platform.machine", lambda: machine)
-    auth = tmp_path / "auth.json"
-    write_json(auth, {"auths": {"localhost:5000": {"auth": "secret"}}})
-    artifact = tmp_path / "artifact"
-    artifact.mkdir()
-    (artifact / "wheel.whl").write_bytes(b"wheel")
-    (artifact / ".oci-config.json").write_bytes(b"decoy")
-    captured = {}
-
-    def respond(args, kwargs):
-        if args[1] == "push":
-            spec = args[args.index("--config") + 1]
-            path, media_type = spec.rsplit(":", 1)
-            captured["path"] = Path(path)
-            captured["config"] = read_json(Path(path))
-            captured["media_type"] = media_type
-            captured["files"] = args[args.index("--export-manifest") + 2 :]
-            Path(args[args.index("--export-manifest") + 1]).write_bytes(b"manifest")
-
-    runner = FakeRunner(respond)
-    registry = Registry(runner, auth)
-    reference = registry.push(
-        "localhost:5000/org/repo:tag",
-        artifact,
-        "application/vnd.python.wheels",
-        {"key": "value"},
-    )
-    import hashlib
-
-    assert reference == "localhost:5000/org/repo@sha256:" + hashlib.sha256(b"manifest").hexdigest()
-    # Schema-valid minimal image config (Quay rejects pushes whose config
-    # misses rootfs): the platform fields drive index inference.
-    assert captured["config"] == {
-        "os": "linux",
-        "architecture": architecture_name,
-        "rootfs": {"type": "layers", "diff_ids": []},
-    }
-    assert captured["media_type"] == "application/vnd.oci.image.config.v1+json"
-    assert captured["files"] == ["wheel.whl"]
-    assert not captured["path"].exists()
-
-
 def test_attach_sbom_digest(tmp_path):
     payload = tmp_path / "sbom.spdx.json"
     payload.write_text("{}")

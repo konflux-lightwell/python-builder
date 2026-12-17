@@ -144,14 +144,6 @@ The ingestion tag is `<package>/<version>` and the baseline tag is
 - Image digests come from the manifest ORAS exports at push time. Registry retries
   are bounded; build commands are not retried. Credentials remain in private
   temporary files and never enter command arguments or logs.
-- Published OCI artifacts carry an image config stamped with the build platform
-  (`os` and `architecture` derived from the running kernel: x86_64 publishes
-  `amd64`, aarch64 publishes `arm64`, other identifiers pass through). The
-  config is schema-valid per the OCI image spec (including `rootfs`), which
-  registries like Quay enforce on push. Image indexes infer each child's
-  platform from the artifact itself, so pipelines need no external
-  `IMAGE_PLATFORM_MAP`. Because the manifest gains a config descriptor,
-  digests differ from pre-stamping builds even for identical layer bytes.
 - `python-fromager-build-wheels` and `fromager-build-sdist` each emit a
   `PYTHON_BUILDER_IMAGE_REFERENCE` result echoing the digest-pinned execution image
   (`--python-builder-image`). The release policy derives its set of trusted

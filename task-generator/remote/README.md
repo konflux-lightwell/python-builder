@@ -61,11 +61,6 @@ auth empty and `oras push` fails with Quay 401 on non-localhost platforms.
 Pipelines fan out platforms with a Tekton matrix over `build-platforms` (array)
 injecting `PLATFORM` into a single remote task — not one hardcoded task per arch.
 
-The published OCI artifact's config is stamped with the build platform
-(`os`/`architecture` derived from the VM's kernel by `lightwell-build-wheels`),
-so `build-image-index` infers each child's platform from the artifact itself —
-no external `IMAGE_PLATFORM_MAP` needed.
-
 ## Param handling
 
 Tekton substitutes `$(params.*)` into step scripts as plain text before bash

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import platform
 import re
 import subprocess
 import tempfile
@@ -12,25 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lightwell_python.runtime import Runner, TaskError, read_json, sha256, write_json
-
-OCI_CONFIG_MEDIA_TYPE = "application/vnd.oci.image.config.v1+json"
-
-ARCHITECTURE_NAMES = {"x86_64": "amd64", "aarch64": "arm64"}
-
-
-def architecture(machine: str | None = None) -> str:
-    """Map a kernel platform identifier to an OCI architecture name.
-
-    Args:
-        machine: Platform identifier to translate; defaults to the running kernel.
-
-    Returns:
-        The architecture value written into pushed image configs. Unknown
-        identifiers pass through unchanged so additional architectures build
-        without code changes.
-    """
-    value = (machine or platform.machine()).lower()
-    return ARCHITECTURE_NAMES.get(value, value)
 
 
 def repository(reference: str) -> str:
@@ -177,9 +157,7 @@ class Registry:
 
         Returns:
             A digest-pinned image reference derived from ORAS's exported manifest.
-            No mutable-tag lookup is used to calculate the result. The manifest
-            carries an OCI config stamped with the build platform so image
-            indexes can infer each artifact's os/architecture.
+            No mutable-tag lookup is used to calculate the result.
 
         Raises:
             TaskError: The staging directory is empty or publication/tagging fails.
@@ -191,25 +169,10 @@ class Registry:
         for key, value in annotations.items():
             args += ["--annotation", f"{key}={value}"]
         with self.auth(image) as auth:
-            config = auth.parent / "oci-config.json"
-            # A schema-valid minimal image config: registries (Quay) reject
-            # pushes whose config misses required properties — rootfs with
-            # type and diff_ids — even for artifact manifests that only use
-            # the config to carry the build platform for index inference.
-            write_json(
-                config,
-                {
-                    "os": "linux",
-                    "architecture": architecture(),
-                    "rootfs": {"type": "layers", "diff_ids": []},
-                },
-            )
             manifest = auth.parent / "manifest.json"
             self.runner.run(
                 [
                     *args,
-                    "--config",
-                    f"{config}:{OCI_CONFIG_MEDIA_TYPE}",
                     "--registry-config",
                     auth,
                     "--export-manifest",
