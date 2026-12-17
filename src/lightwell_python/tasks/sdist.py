@@ -143,7 +143,7 @@ def run(
         annotations["quay.expires-after"] = image_expires
 
     with log_stage("Publish normalized sdist and evidence OCI artifact"):
-        reference = registry.push(image, artifact, "application/vnd.python.sdist", annotations)
+        reference = registry.push(image, artifact, annotations)
         LOG.info("Published sdist digest: %s", reference.rsplit("@", 1)[-1])
 
     with log_stage("Write sdist task results"):

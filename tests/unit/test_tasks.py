@@ -300,7 +300,7 @@ def test_wheels_complete_task(tmp_path, wheel_input, make_wheel, caplog):
         wheel_server="https://user:cache-secret@packages.redhat.com/simple",
     )
     assert [call[0] for call in registry.calls] == ["push", "sbom"]
-    assert registry.calls[0][5] == ["demo-1.0-rhlw.1", "demo-1.0-rhlw.1-abcdef1"]
+    assert registry.calls[0][4] == ["demo-1.0-rhlw.1", "demo-1.0-rhlw.1-abcdef1"]
     assert (tmp_path / "results/IMAGE_REF").read_text() == registry.reference
     assert (tmp_path / "results/PYTHON_BUILDER_IMAGE_REFERENCE").read_text() == BUILDER_IMAGE
     assert (work / "artifact/demo-1.0+rhlw.1.tar.gz").is_file()
@@ -488,7 +488,7 @@ def test_wheels_distribution_target_annotation(
         registry=registry,
         runner=wheel_builder(make_wheel),
     )
-    (_, _, _, _, annotations, _) = next(call for call in registry.calls if call[0] == "push")
+    (_, _, _, annotations, _) = next(call for call in registry.calls if call[0] == "push")
     assert annotations["dev.lightwell.distribution-target"] == expected
 
 
