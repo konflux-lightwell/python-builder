@@ -37,6 +37,10 @@ spec:
     value: quay.io/redhat-user-workloads/lightwell-catalog-tenant/python-builder/python-builder:{{revision}}
   - name: prefetch-input
     value: '{"type":"generic","path":".","lockfile":"artifacts.lock.yaml"}'
+  - name: build-platforms
+    value:
+    - linux-m2xlarge/amd64
+    - linux-m2xlarge/arm64
   - name: dockerfile
     value: Containerfile
   pipelineRef:
