@@ -74,11 +74,8 @@ def test_source_end_to_end(tmp_path, git_repo, config_repo, caplog, build_type, 
     assert f"Sdist handoff ready: {tmp_path / 'sdists-output'}" in caplog.text
 
 
-def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
-    caplog.set_level("INFO")
-    repo, git = git_repo
-    git("commit", "--allow-empty", "-qm", "fix")
-    # Reuse config_repo's demo.json but add canonical_source: git.
+def _make_git_config(config_repo, rewrite_files=None):
+    """Commit a git canonical_source (and optional explicit rewrite rules) into config_repo."""
     config_path = config_repo / "packages/demo.json"
     cfg = json.loads(config_path.read_text())
     cfg["canonical_source"] = {
@@ -86,10 +83,23 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
         "upstream_url": "https://example.test/demo",
         "ref": "1.0",
     }
+    if rewrite_files is not None:
+        cfg["version_configs"][">=0"]["version_rewrite"] = {"files": rewrite_files}
     config_path.write_text(json.dumps(cfg))
     subprocess.run(
         ["git", "-C", str(config_repo), "commit", "-aqm", "add canonical_source"], check=True
     )
+
+
+@pytest.mark.parametrize(
+    "build_type,computed",
+    [(BuildType.BACKPORT, "1.0+rhlw.1"), (BuildType.SCRATCH, "1.0+rhlw.0")],
+)
+def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog, build_type, computed):
+    caplog.set_level("INFO")
+    repo, git = git_repo
+    git("commit", "--allow-empty", "-qm", "fix")
+    _make_git_config(config_repo)
 
     work = tmp_path / "task"
     work.mkdir()
@@ -98,7 +108,7 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
         workdir=work,
         results=results,
         package=Package("demo", "1.0"),
-        build_type=BuildType.BACKPORT,
+        build_type=build_type,
         source_dir=repo,
         sdists_output=tmp_path / "sdists-output",
         config_url=str(config_repo),
@@ -107,15 +117,15 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
     )
     output = tmp_path / "sdists-output"
     assert not (output / "downloads").exists()
-    checkout = output / "checkout/demo-1.0+rhlw.1/demo-1.0+rhlw.1"
+    checkout = output / f"checkout/demo-{computed}/demo-{computed}"
     assert checkout.is_dir()
-    assert (checkout / "PKG-INFO").read_text().endswith("Version: 1.0+rhlw.1\n")
-    assert (results / "COMPUTED_VERSION").read_text() == "1.0+rhlw.1"
+    assert (checkout / "PKG-INFO").read_text().endswith(f"Version: {computed}\n")
+    assert (results / "COMPUTED_VERSION").read_text() == computed
 
     # The exported .git must be a real directory (not a symlink) containing the
     # new v<computed> tag, and the scratch workdir/source/.git must be gone --
     # proving the export is a move, not a second copy, of the retagged repo.
-    git_dir = output / "checkout/demo-1.0+rhlw.1/.git"
+    git_dir = output / f"checkout/demo-{computed}/.git"
     assert git_dir.is_dir()
     assert not git_dir.is_symlink()
     tags = subprocess.run(
@@ -124,8 +134,38 @@ def test_source_git_checkout_path(tmp_path, git_repo, config_repo, caplog):
         text=True,
         check=True,
     ).stdout.split()
-    assert "v1.0+rhlw.1" in tags
+    assert f"v{computed}" in tags
     assert not (work / "source" / ".git").exists()
+
+
+def test_source_git_explicit_rule_matching_nothing_fails(tmp_path, git_repo, config_repo):
+    repo, _ = git_repo
+    _make_git_config(
+        config_repo,
+        rewrite_files=[
+            {
+                "path": "PKG-INFO",
+                "pattern": "^NoSuchField: .*$",
+                "replacement": "NoSuchField: {COMPUTED_VERSION}",
+            }
+        ],
+    )
+    work = tmp_path / "task"
+    work.mkdir()
+    with pytest.raises(TaskError):
+        source.run(
+            workdir=work,
+            results=tmp_path / "results",
+            package=Package("demo", "1.0"),
+            build_type=BuildType.SCRATCH,
+            source_dir=repo,
+            sdists_output=tmp_path / "sdists-output",
+            config_url=str(config_repo),
+            config_revision="HEAD",
+            runner=Runner(),
+        )
+    assert not (tmp_path / "sdists-output").exists()
+    assert not (tmp_path / "results").exists()
 
 
 @pytest.mark.parametrize("empty_dependency", [False, True])
